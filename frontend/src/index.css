@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #faf7f2;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f3ede3;
+    --border-warm: #e6ddd0;
+    --text-primary: #241e1a;
+    --text-secondary: #6b5d53;
+    --text-muted: #96867a;
+    --accent-terracotta: #d95d39;
+    --accent-terracotta-hover: #bf4b29;
+    --accent-terracotta-soft: #fcece6;
+    --accent-sage: #3e634b;
+    --accent-sage-soft: #e7f0ea;
+    --accent-amber-soft: #fff8eb;
+    --accent-amber-border: #f3d7a0;
+    --accent-amber-text: #8c5311;
+  }
+
+  html.dark {
+    --bg-canvas: #171412;
+    --bg-surface: #221e1a;
+    --bg-subtle: #2c2621;
+    --border-warm: #38312b;
+    --text-primary: #f5efe6;
+    --text-secondary: #c2b5a8;
+    --text-muted: #8e8073;
+    --accent-terracotta: #e56f4d;
+    --accent-terracotta-hover: #f08262;
+    --accent-terracotta-soft: #3b221a;
+    --accent-sage: #6da17f;
+    --accent-sage-soft: #1f3125;
+    --accent-amber-soft: #2e2415;
+    --accent-amber-border: #5c4520;
+    --accent-amber-text: #f3c677;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    margin: 0;
+  }
+
+  h1, h2, .font-serif-display {
+    font-family: 'Fraunces', Georgia, 'Times New Roman', serif;
+  }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-warm);
+  border-radius: 9999px;
+}
+
+/* Clean A4 Recipe Print View */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+    font-size: 11pt;
+  }
+  .print-card {
+    box-shadow: none !important;
+    border: 1px solid #dddddd !important;
+    background: #ffffff !important;
+    break-inside: avoid;
+  }
+}

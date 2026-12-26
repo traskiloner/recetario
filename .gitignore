@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+coverage/
+.env
+.env.local
+backend/.env
+frontend/.env
+backend/uploads/*
+!backend/uploads/.gitkeep
+*.log
+*.tsbuildinfo
+.DS_Store
+commit_sha.txt

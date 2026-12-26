@@ -1,0 +1,154 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  admin
+  author
+}
+
+enum CategoryKind {
+  method
+  course
+}
+
+enum RecipeDifficulty {
+  easy
+  medium
+  hard
+}
+
+enum RecipeStatus {
+  draft
+  published
+}
+
+model User {
+  id             Int            @id @default(autoincrement())
+  username       String         @unique @db.VarChar(50)
+  display_name   String         @db.VarChar(100)
+  email          String         @unique @db.VarChar(120)
+  password_hash  String         @db.VarChar(255)
+  role           Role           @default(author)
+  is_active      Boolean        @default(true)
+  is_approved    Boolean        @default(false)
+  token_version  Int            @default(0)
+  last_login_at  DateTime?      @db.Timestamp()
+  created_at     DateTime       @default(now()) @db.Timestamp()
+  recipes        Recipe[]
+  refresh_tokens RefreshToken[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  token_hash String   @unique @db.VarChar(64)
+  expires_at DateTime @db.Timestamp()
+  created_at DateTime @default(now()) @db.Timestamp()
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("refresh_tokens")
+}
+
+model AppSetting {
+  key        String   @id @db.VarChar(100)
+  value      String   @db.Text
+  updated_at DateTime @default(now()) @db.Timestamp()
+
+  @@map("app_settings")
+}
+
+model Category {
+  id          Int              @id @default(autoincrement())
+  name        String           @db.VarChar(80)
+  slug        String           @unique @db.VarChar(90)
+  kind        CategoryKind     @default(method)
+  icon        String           @default("utensils") @db.VarChar(40)
+  description String?          @db.VarChar(200)
+  sort_order  Int              @default(0)
+  created_at  DateTime         @default(now()) @db.Timestamp()
+  recipes     RecipeCategory[]
+
+  @@index([kind, sort_order])
+  @@map("categories")
+}
+
+model Recipe {
+  id              Int                @id @default(autoincrement())
+  slug            String             @unique @db.VarChar(120)
+  title           String             @db.VarChar(150)
+  summary         String?            @db.Text
+  cover_image_url String?            @db.VarChar(300)
+  thumbnail_url   String?            @db.VarChar(300)
+  servings        Int                @default(4)
+  servings_unit   String             @default("personas") @db.VarChar(40)
+  prep_minutes    Int?
+  cook_minutes    Int?
+  total_minutes   Int?
+  difficulty      RecipeDifficulty   @default(easy)
+  status          RecipeStatus       @default(published)
+  is_featured     Boolean            @default(false)
+  tips            String?            @db.Text
+  source_name     String?            @db.VarChar(150)
+  source_url      String?            @db.VarChar(500)
+  author_id       Int
+  created_at      DateTime           @default(now()) @db.Timestamp()
+  updated_at      DateTime           @default(now()) @updatedAt @db.Timestamp()
+  author          User               @relation(fields: [author_id], references: [id], onDelete: Cascade)
+  categories      RecipeCategory[]
+  ingredients     RecipeIngredient[]
+  steps           RecipeStep[]
+
+  @@index([status, created_at])
+  @@index([author_id])
+  @@map("recipes")
+}
+
+model RecipeCategory {
+  recipe_id   Int
+  category_id Int
+  recipe      Recipe   @relation(fields: [recipe_id], references: [id], onDelete: Cascade)
+  category    Category @relation(fields: [category_id], references: [id], onDelete: Cascade)
+
+  @@id([recipe_id, category_id])
+  @@index([category_id])
+  @@map("recipe_categories")
+}
+
+model RecipeIngredient {
+  id         Int     @id @default(autoincrement())
+  recipe_id  Int
+  group_name String? @db.VarChar(80)
+  quantity   Float?
+  unit       String? @db.VarChar(40)
+  name       String  @db.VarChar(150)
+  notes      String? @db.VarChar(150)
+  sort_order Int     @default(0)
+  recipe     Recipe  @relation(fields: [recipe_id], references: [id], onDelete: Cascade)
+
+  @@index([recipe_id, sort_order])
+  @@map("recipe_ingredients")
+}
+
+model RecipeStep {
+  id            Int     @id @default(autoincrement())
+  recipe_id     Int
+  step_number   Int
+  title         String? @db.VarChar(100)
+  instruction   String  @db.Text
+  timer_minutes Int?
+  robot_temp    String? @db.VarChar(40)
+  robot_speed   String? @db.VarChar(60)
+  image_url     String? @db.VarChar(300)
+  recipe        Recipe  @relation(fields: [recipe_id], references: [id], onDelete: Cascade)
+
+  @@index([recipe_id, step_number])
+  @@map("recipe_steps")
+}

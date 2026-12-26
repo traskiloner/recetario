@@ -1,0 +1,24 @@
+{
+  "name": "recetario. — Traskiloner Kitchen",
+  "short_name": "recetario.",
+  "description": "Recetario online de cocina casera hecha a mano y con robot de cocina.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#2B4C39",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
