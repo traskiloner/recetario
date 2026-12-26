@@ -6,10 +6,44 @@ import prisma from '../db';
 import { config, secrets } from '../config';
 import { HttpError } from '../lib/http';
 import { mapUserToDTO } from '../lib/mappers';
+import { recordAuditLog } from '../lib/audit';
 import { seedShowcaseRecipes, ensureDefaultCategories } from '../db/seed';
+
+export const REFRESH_COOKIE_NAME = 'recetario_rt';
+const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const ACCOUNT_LOCKOUT_MINUTES = 15;
+const MAX_PENDING_REGISTRATIONS = 25;
 
 function hashRefreshToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
+}
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string') {
+    return proto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  return false;
+}
+
+function setRefreshTokenCookie(req: Request, res: Response, rawToken: string) {
+  res.cookie(REFRESH_COOKIE_NAME, rawToken, {
+    httpOnly: true,
+    secure: config.isProduction && isHttpsRequest(req),
+    sameSite: 'strict',
+    path: '/api/auth',
+    maxAge: config.refreshTokenTtlDays * 24 * 60 * 60 * 1000,
+  });
+}
+
+function clearRefreshTokenCookie(req: Request, res: Response) {
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    secure: config.isProduction && isHttpsRequest(req),
+    sameSite: 'strict',
+    path: '/api/auth',
+  });
 }
 
 export async function issueTokensForUser(user: {
@@ -48,7 +82,14 @@ export async function getSystemStatus(_req: Request, res: Response, next: NextFu
       prisma.user.count({ where: { role: 'admin' } }),
       prisma.appSetting.findMany({
         where: {
-          key: { in: ['allow_public_registration', 'site_title', 'site_subtitle'] },
+          key: {
+            in: [
+              'allow_public_registration',
+              'allow_search_indexing',
+              'site_title',
+              'site_subtitle',
+            ],
+          },
         },
       }),
     ]);
@@ -58,6 +99,7 @@ export async function getSystemStatus(_req: Request, res: Response, next: NextFu
     res.json({
       needsAdminSetup: adminCount === 0,
       allowPublicRegistration: map.get('allow_public_registration') !== 'false',
+      allowSearchIndexing: map.get('allow_search_indexing') !== 'false',
       siteTitle: map.get('site_title') || 'recetario',
       siteSubtitle:
         map.get('site_subtitle') || 'Cocina casera hecha a mano y con robot de cocina',
@@ -96,10 +138,21 @@ export async function setupInitialAdmin(req: Request, res: Response, next: NextF
       await seedShowcaseRecipes(prisma, admin.id);
     }
 
+    await recordAuditLog({
+      action: 'ADMIN_INITIAL_SETUP',
+      actorId: admin.id,
+      actorUsername: admin.username,
+      target: `@${admin.username}`,
+      details: 'Configuración inicial del superusuario administrador',
+      req,
+    });
+
     const tokens = await issueTokensForUser(admin);
+    setRefreshTokenCookie(req, res, tokens.refreshToken);
+
     res.status(201).json({
       user: mapUserToDTO(admin),
-      ...tokens,
+      accessToken: tokens.accessToken,
     });
   } catch (err) {
     next(err);
@@ -108,6 +161,33 @@ export async function setupInitialAdmin(req: Request, res: Response, next: NextF
 
 export async function register(req: Request, res: Response, next: NextFunction) {
   try {
+    const { username, displayName, email, password, website, formLoadedAt } = req.body;
+
+    // 1. Anti-spam Honeypot & timing verification
+    if (typeof website === 'string' && website.trim().length > 0) {
+      await recordAuditLog({
+        action: 'SPAM_REGISTER_BLOCKED',
+        target: email,
+        details: 'Campo honeypot rellenado por bot',
+        req,
+      });
+      throw new HttpError(400, 'No se pudo procesar la solicitud de registro');
+    }
+
+    if (
+      config.isProduction &&
+      typeof formLoadedAt === 'number' &&
+      Date.now() - formLoadedAt < 2000
+    ) {
+      await recordAuditLog({
+        action: 'SPAM_REGISTER_BLOCKED',
+        target: email,
+        details: 'Envío automatizado demasiado rápido (<2s)',
+        req,
+      });
+      throw new HttpError(400, 'Por favor, revisa los datos y vuelve a intentarlo');
+    }
+
     const regSetting = await prisma.appSetting.findUnique({
       where: { key: 'allow_public_registration' },
     });
@@ -118,7 +198,15 @@ export async function register(req: Request, res: Response, next: NextFunction) 
       );
     }
 
-    const { username, displayName, email, password } = req.body;
+    // 2. Cap pending unapproved queue to prevent database flooding
+    const pendingCount = await prisma.user.count({ where: { is_approved: false } });
+    if (pendingCount >= MAX_PENDING_REGISTRATIONS) {
+      throw new HttpError(
+        429,
+        'Hay demasiadas solicitudes pendientes de revisión en este momento. Inténtalo más tarde.'
+      );
+    }
+
     const normalizedEmail = email.toLowerCase();
     const normalizedUsername = username.toLowerCase();
 
@@ -132,7 +220,7 @@ export async function register(req: Request, res: Response, next: NextFunction) 
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
-    await prisma.user.create({
+    const created = await prisma.user.create({
       data: {
         username: normalizedUsername,
         display_name: displayName,
@@ -142,6 +230,15 @@ export async function register(req: Request, res: Response, next: NextFunction) 
         is_active: true,
         is_approved: false,
       },
+    });
+
+    await recordAuditLog({
+      action: 'USER_REGISTER_REQUEST',
+      actorId: created.id,
+      actorUsername: created.username,
+      target: `@${created.username} (${created.email})`,
+      details: 'Nueva solicitud de cuenta pendiente de aprobación',
+      req,
     });
 
     res.status(201).json({
@@ -166,11 +263,68 @@ export async function login(req: Request, res: Response, next: NextFunction) {
     });
 
     if (!user) {
+      await recordAuditLog({
+        action: 'AUTH_LOGIN_FAILED',
+        target: normalized,
+        details: 'Usuario inexistente',
+        req,
+      });
       throw new HttpError(401, 'Credenciales incorrectas');
+    }
+
+    // Per-account temporary lockout check
+    if (user.locked_until && new Date(user.locked_until).getTime() > Date.now()) {
+      const minsLeft = Math.max(
+        1,
+        Math.ceil((new Date(user.locked_until).getTime() - Date.now()) / 60000)
+      );
+      await recordAuditLog({
+        action: 'AUTH_LOCKED_ATTEMPT',
+        actorId: user.id,
+        actorUsername: user.username,
+        target: `@${user.username}`,
+        details: `Intento de acceso con cuenta bloqueada (${minsLeft} min restantes)`,
+        req,
+      });
+      throw new HttpError(
+        429,
+        `Cuenta bloqueada temporalmente por seguridad. Inténtalo de nuevo en ${minsLeft} min.`
+      );
     }
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
+      const nextFailures = (user.failed_login_attempts || 0) + 1;
+      const shouldLock = nextFailures >= MAX_FAILED_LOGIN_ATTEMPTS;
+      const lockedUntil = shouldLock
+        ? new Date(Date.now() + ACCOUNT_LOCKOUT_MINUTES * 60 * 1000)
+        : null;
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          failed_login_attempts: shouldLock ? 0 : nextFailures,
+          ...(shouldLock ? { locked_until: lockedUntil } : {}),
+        },
+      });
+
+      await recordAuditLog({
+        action: shouldLock ? 'AUTH_ACCOUNT_LOCKED' : 'AUTH_LOGIN_FAILED',
+        actorId: user.id,
+        actorUsername: user.username,
+        target: `@${user.username}`,
+        details: shouldLock
+          ? `Cuenta bloqueada ${ACCOUNT_LOCKOUT_MINUTES} min tras ${MAX_FAILED_LOGIN_ATTEMPTS} fallos`
+          : `Contraseña incorrecta (intento ${nextFailures}/${MAX_FAILED_LOGIN_ATTEMPTS})`,
+        req,
+      });
+
+      if (shouldLock) {
+        throw new HttpError(
+          429,
+          `Demasiados intentos fallidos. Cuenta bloqueada durante ${ACCOUNT_LOCKOUT_MINUTES} minutos.`
+        );
+      }
       throw new HttpError(401, 'Credenciales incorrectas');
     }
 
@@ -187,13 +341,27 @@ export async function login(req: Request, res: Response, next: NextFunction) {
 
     const updated = await prisma.user.update({
       where: { id: user.id },
-      data: { last_login_at: new Date() },
+      data: {
+        last_login_at: new Date(),
+        failed_login_attempts: 0,
+        locked_until: null,
+      },
+    });
+
+    await recordAuditLog({
+      action: 'AUTH_LOGIN_SUCCESS',
+      actorId: updated.id,
+      actorUsername: updated.username,
+      target: `@${updated.username}`,
+      req,
     });
 
     const tokens = await issueTokensForUser(updated);
+    setRefreshTokenCookie(req, res, tokens.refreshToken);
+
     res.json({
       user: mapUserToDTO(updated),
-      ...tokens,
+      accessToken: tokens.accessToken,
     });
   } catch (err) {
     next(err);
@@ -202,8 +370,12 @@ export async function login(req: Request, res: Response, next: NextFunction) {
 
 export async function refresh(req: Request, res: Response, next: NextFunction) {
   try {
-    const { refreshToken } = req.body;
-    const tokenHash = hashRefreshToken(refreshToken);
+    const rawRefresh = req.cookies?.[REFRESH_COOKIE_NAME] || req.body?.refreshToken;
+    if (!rawRefresh || typeof rawRefresh !== 'string') {
+      throw new HttpError(401, 'No hay sesión activa');
+    }
+
+    const tokenHash = hashRefreshToken(rawRefresh);
 
     const record = await prisma.refreshToken.findUnique({
       where: { token_hash: tokenHash },
@@ -219,16 +391,18 @@ export async function refresh(req: Request, res: Response, next: NextFunction) {
       if (record) {
         await prisma.refreshToken.delete({ where: { id: record.id } }).catch(() => undefined);
       }
+      clearRefreshTokenCookie(req, res);
       throw new HttpError(401, 'Sesión expirada. Inicia sesión de nuevo');
     }
 
-    // Rotate refresh token
     await prisma.refreshToken.delete({ where: { id: record.id } }).catch(() => undefined);
 
     const tokens = await issueTokensForUser(record.user);
+    setRefreshTokenCookie(req, res, tokens.refreshToken);
+
     res.json({
       user: mapUserToDTO(record.user),
-      ...tokens,
+      accessToken: tokens.accessToken,
     });
   } catch (err) {
     next(err);
@@ -237,11 +411,12 @@ export async function refresh(req: Request, res: Response, next: NextFunction) {
 
 export async function logout(req: Request, res: Response, next: NextFunction) {
   try {
-    const raw = req.body?.refreshToken;
+    const raw = req.cookies?.[REFRESH_COOKIE_NAME] || req.body?.refreshToken;
     if (typeof raw === 'string' && raw.length > 0) {
       const tokenHash = hashRefreshToken(raw);
       await prisma.refreshToken.deleteMany({ where: { token_hash: tokenHash } });
     }
+    clearRefreshTokenCookie(req, res);
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -301,10 +476,26 @@ export async function updateProfile(req: Request, res: Response, next: NextFunct
       data: updateData,
     });
 
-    const tokens = newPassword ? await issueTokensForUser(updated) : undefined;
+    if (newPassword) {
+      await prisma.refreshToken.deleteMany({ where: { user_id: userId } });
+      const tokens = await issueTokensForUser(updated);
+      setRefreshTokenCookie(req, res, tokens.refreshToken);
+      await recordAuditLog({
+        action: 'USER_PASSWORD_CHANGED',
+        actorId: updated.id,
+        actorUsername: updated.username,
+        target: `@${updated.username}`,
+        req,
+      });
+      res.json({
+        user: mapUserToDTO(updated),
+        accessToken: tokens.accessToken,
+      });
+      return;
+    }
+
     res.json({
       user: mapUserToDTO(updated),
-      ...(tokens || {}),
     });
   } catch (err) {
     next(err);

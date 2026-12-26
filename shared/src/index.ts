@@ -3,6 +3,8 @@ export {
   categoryKindSchema,
   recipeDifficultySchema,
   recipeStatusSchema,
+  DIETARY_TAG_OPTIONS,
+  DIETARY_TAG_LABELS,
   setupAdminSchema,
   registerSchema,
   loginSchema,
@@ -13,6 +15,7 @@ export {
   adminSettingsSchema,
   categoryInputSchema,
   categoryUpdateSchema,
+  importRecipeUrlSchema,
   recipeIngredientInputSchema,
   recipeStepInputSchema,
   recipeInputSchema,
@@ -31,6 +34,7 @@ export type {
   AdminSettingsInput,
   CategoryInput,
   CategoryUpdateInput,
+  ImportRecipeUrlInput,
   RecipeIngredientInput,
   RecipeStepInput,
   RecipeInput,
@@ -49,6 +53,8 @@ import type {
   CategoryKind,
   RecipeDifficulty,
   RecipeStatus,
+  RecipeIngredientInput,
+  RecipeStepInput,
 } from './schemas';
 
 export interface UserDTO {
@@ -59,9 +65,17 @@ export interface UserDTO {
   role: UserRole;
   isActive: boolean;
   isApproved: boolean;
+  isLocked?: boolean;
+  lockedUntil?: string | null;
   createdAt: string;
   lastLoginAt?: string | null;
   recipeCount?: number;
+}
+
+export interface AuthResponseDTO {
+  user: UserDTO;
+  accessToken: string;
+  refreshToken?: string;
 }
 
 export interface RegisterResponseDTO {
@@ -69,15 +83,10 @@ export interface RegisterResponseDTO {
   message: string;
 }
 
-export interface AuthResponseDTO {
-  user: UserDTO;
-  accessToken: string;
-  refreshToken: string;
-}
-
 export interface SystemStatusDTO {
   needsAdminSetup: boolean;
   allowPublicRegistration: boolean;
+  allowSearchIndexing: boolean;
   siteTitle: string;
   siteSubtitle: string;
 }
@@ -135,6 +144,7 @@ export interface RecipeSummaryDTO {
   difficulty: RecipeDifficulty;
   status: RecipeStatus;
   isFeatured: boolean;
+  dietaryTags: string[];
   hasTips: boolean;
   sourceName: string | null;
   sourceUrl: string | null;
@@ -148,6 +158,20 @@ export interface RecipeDetailDTO extends RecipeSummaryDTO {
   tips: string | null;
   ingredients: RecipeIngredientDTO[];
   steps: RecipeStepDTO[];
+  relatedRecipes?: RecipeSummaryDTO[];
+}
+
+export interface ImportedRecipeDraftDTO {
+  title: string;
+  summary: string | null;
+  servings: number;
+  servingsUnit: string;
+  prepMinutes: number | null;
+  cookMinutes: number | null;
+  sourceName: string | null;
+  sourceUrl: string;
+  ingredients: RecipeIngredientInput[];
+  steps: RecipeStepInput[];
 }
 
 export interface PaginatedRecipesDTO {
@@ -158,6 +182,17 @@ export interface PaginatedRecipesDTO {
   totalPages: number;
 }
 
+export interface AuditLogDTO {
+  id: number;
+  action: string;
+  actorId: number | null;
+  actorUsername: string | null;
+  target: string | null;
+  ipAddress: string | null;
+  details: string | null;
+  createdAt: string;
+}
+
 export interface AdminStatsDTO {
   totalRecipes: number;
   publishedRecipes: number;
@@ -166,6 +201,7 @@ export interface AdminStatsDTO {
   pendingUsers: number;
   totalCategories: number;
   allowPublicRegistration: boolean;
+  allowSearchIndexing: boolean;
   siteTitle: string;
   siteSubtitle: string;
 }

@@ -1,8 +1,11 @@
 import type { Request, Response, NextFunction } from 'express';
 import { slugify } from '@recetario/shared';
-import prisma from '../db';
+import prisma, { pool } from '../db';
 import { HttpError } from '../lib/http';
 import { mapRecipeDetailToDTO, mapRecipeSummaryToDTO } from '../lib/mappers';
+import { collectRecipeUploadUrls, cleanupOrphanUploadUrls } from '../lib/uploadsCleanup';
+import { recordAuditLog } from '../lib/audit';
+import { importRecipeFromExternalUrl } from '../lib/recipeImporter';
 
 async function generateUniqueRecipeSlug(title: string, excludeId?: number): Promise<string> {
   const base = slugify(title) || `receta-${Date.now()}`;
@@ -17,15 +20,42 @@ async function generateUniqueRecipeSlug(title: string, excludeId?: number): Prom
   }
 }
 
+/**
+ * Accent-insensitive Spanish search via PostgreSQL `unaccent`.
+ * Falls back to null if `unaccent` or raw pool is unavailable (e.g. unit test mocks).
+ */
+async function findAccentInsensitiveRecipeIds(term: string): Promise<number[] | null> {
+  if (!pool || typeof (pool as any).query !== 'function') return null;
+  try {
+    const pattern = `%${term}%`;
+    const result = await pool.query(
+      `SELECT DISTINCT r.id
+       FROM recipes r
+       LEFT JOIN recipe_ingredients ri ON ri.recipe_id = r.id
+       WHERE unaccent(lower(r.title)) LIKE unaccent(lower($1))
+          OR unaccent(lower(COALESCE(r.summary, ''))) LIKE unaccent(lower($1))
+          OR unaccent(lower(COALESCE(r.tips, ''))) LIKE unaccent(lower($1))
+          OR unaccent(lower(COALESCE(r.source_name, ''))) LIKE unaccent(lower($1))
+          OR unaccent(lower(COALESCE(ri.name, ''))) LIKE unaccent(lower($1));`,
+      [pattern]
+    );
+    return result.rows.map((row: any) => Number(row.id));
+  } catch {
+    return null;
+  }
+}
+
 export async function listRecipes(req: Request, res: Response, next: NextFunction) {
   try {
     const page = Math.max(1, Number(req.query.page || 1));
-    const pageSize = Math.min(48, Math.max(1, Number(req.query.pageSize || 18)));
+    const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize || 18)));
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const methodSlug = typeof req.query.method === 'string' ? req.query.method.trim() : '';
     const courseSlug = typeof req.query.course === 'string' ? req.query.course.trim() : '';
     const categorySlug = typeof req.query.category === 'string' ? req.query.category.trim() : '';
     const difficulty = typeof req.query.difficulty === 'string' ? req.query.difficulty.trim() : '';
+    const dietaryTag = typeof req.query.tag === 'string' ? req.query.tag.trim() : '';
+    const maxMinutes = req.query.maxMinutes ? Number(req.query.maxMinutes) : null;
     const featured = req.query.featured === 'true';
     const mine = req.query.mine === 'true';
     const allAdmin = req.query.all === 'true' && req.user?.role === 'admin';
@@ -57,6 +87,19 @@ export async function listRecipes(req: Request, res: Response, next: NextFunctio
       andConditions.push({ difficulty });
     }
 
+    if (dietaryTag) {
+      andConditions.push({ dietary_tags: { has: dietaryTag } });
+    }
+
+    if (maxMinutes && !Number.isNaN(maxMinutes) && maxMinutes > 0) {
+      andConditions.push({
+        total_minutes: {
+          not: null,
+          lte: Math.round(maxMinutes),
+        },
+      });
+    }
+
     for (const slug of [methodSlug, courseSlug, categorySlug].filter(Boolean)) {
       andConditions.push({
         categories: {
@@ -68,19 +111,24 @@ export async function listRecipes(req: Request, res: Response, next: NextFunctio
     }
 
     if (search) {
-      andConditions.push({
-        OR: [
-          { title: { contains: search, mode: 'insensitive' } },
-          { summary: { contains: search, mode: 'insensitive' } },
-          { tips: { contains: search, mode: 'insensitive' } },
-          { source_name: { contains: search, mode: 'insensitive' } },
-          {
-            ingredients: {
-              some: { name: { contains: search, mode: 'insensitive' } },
+      const matchedIds = await findAccentInsensitiveRecipeIds(search);
+      if (matchedIds !== null) {
+        andConditions.push({ id: { in: matchedIds } });
+      } else {
+        andConditions.push({
+          OR: [
+            { title: { contains: search, mode: 'insensitive' } },
+            { summary: { contains: search, mode: 'insensitive' } },
+            { tips: { contains: search, mode: 'insensitive' } },
+            { source_name: { contains: search, mode: 'insensitive' } },
+            {
+              ingredients: {
+                some: { name: { contains: search, mode: 'insensitive' } },
+              },
             },
-          },
-        ],
-      });
+          ],
+        });
+      }
     }
 
     const where = andConditions.length > 0 ? { AND: andConditions } : {};
@@ -138,7 +186,36 @@ export async function getRecipeBySlugOrId(req: Request, res: Response, next: Nex
       }
     }
 
-    res.json(mapRecipeDetailToDTO(recipe));
+    const categoryIds = (recipe.categories || []).map((rc: any) => rc.category_id);
+    const relatedRecipes = await prisma.recipe
+      .findMany({
+        where: {
+          status: 'published',
+          id: { not: recipe.id },
+          ...(categoryIds.length > 0
+            ? { categories: { some: { category_id: { in: categoryIds } } } }
+            : {}),
+        },
+        orderBy: [{ is_featured: 'desc' }, { created_at: 'desc' }],
+        take: 3,
+        include: {
+          author: { select: { id: true, username: true, display_name: true } },
+          categories: { include: { category: true } },
+        },
+      })
+      .catch(() => []);
+
+    res.json(mapRecipeDetailToDTO(recipe, relatedRecipes));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function importRecipeUrlHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { url } = req.body;
+    const imported = await importRecipeFromExternalUrl(url);
+    res.json(imported);
   } catch (err) {
     next(err);
   }
@@ -157,6 +234,7 @@ export async function createRecipe(req: Request, res: Response, next: NextFuncti
         : null);
 
     const uniqueCategoryIds: number[] = Array.from(new Set(body.categoryIds || []));
+    const uniqueDietaryTags: string[] = Array.from(new Set(body.dietaryTags || []));
 
     const created = await prisma.recipe.create({
       data: {
@@ -173,6 +251,7 @@ export async function createRecipe(req: Request, res: Response, next: NextFuncti
         difficulty: body.difficulty,
         status: body.status,
         is_featured: req.user!.role === 'admin' ? Boolean(body.isFeatured) : false,
+        dietary_tags: uniqueDietaryTags,
         tips: body.tips || null,
         source_name: body.sourceName || null,
         source_url: body.sourceUrl || null,
@@ -210,6 +289,13 @@ export async function createRecipe(req: Request, res: Response, next: NextFuncti
       },
     });
 
+    await recordAuditLog({
+      action: 'RECIPE_CREATED',
+      target: created.title,
+      details: `Estado: ${created.status}`,
+      req,
+    });
+
     res.status(201).json(mapRecipeDetailToDTO(created));
   } catch (err) {
     next(err);
@@ -221,12 +307,17 @@ export async function updateRecipe(req: Request, res: Response, next: NextFuncti
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, 'ID de receta no válido');
 
-    const existing = await prisma.recipe.findUnique({ where: { id } });
+    const existing = await prisma.recipe.findUnique({
+      where: { id },
+      include: { steps: { select: { image_url: true } } },
+    });
     if (!existing) throw new HttpError(404, 'Receta no encontrada');
 
     if (req.user!.role !== 'admin' && existing.author_id !== req.user!.id) {
       throw new HttpError(403, 'No tienes permiso para editar esta receta');
     }
+
+    const oldUploadUrls = collectRecipeUploadUrls(existing);
 
     const body = req.body;
     const slug =
@@ -241,6 +332,7 @@ export async function updateRecipe(req: Request, res: Response, next: NextFuncti
         : null);
 
     const uniqueCategoryIds: number[] = Array.from(new Set(body.categoryIds || []));
+    const uniqueDietaryTags: string[] = Array.from(new Set(body.dietaryTags || []));
 
     const updated = await prisma.$transaction(async (tx) => {
       await tx.recipeCategory.deleteMany({ where: { recipe_id: id } });
@@ -263,6 +355,7 @@ export async function updateRecipe(req: Request, res: Response, next: NextFuncti
           difficulty: body.difficulty,
           status: body.status,
           ...(req.user!.role === 'admin' ? { is_featured: Boolean(body.isFeatured) } : {}),
+          dietary_tags: uniqueDietaryTags,
           tips: body.tips || null,
           source_name: body.sourceName || null,
           source_url: body.sourceUrl || null,
@@ -300,6 +393,10 @@ export async function updateRecipe(req: Request, res: Response, next: NextFuncti
       });
     });
 
+    const newUploadUrls = new Set(collectRecipeUploadUrls(updated));
+    const removedUrls = oldUploadUrls.filter((u) => !newUploadUrls.has(u));
+    await cleanupOrphanUploadUrls(removedUrls);
+
     res.json(mapRecipeDetailToDTO(updated));
   } catch (err) {
     next(err);
@@ -311,14 +408,27 @@ export async function deleteRecipe(req: Request, res: Response, next: NextFuncti
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) throw new HttpError(400, 'ID de receta no válido');
 
-    const existing = await prisma.recipe.findUnique({ where: { id } });
+    const existing = await prisma.recipe.findUnique({
+      where: { id },
+      include: { steps: { select: { image_url: true } } },
+    });
     if (!existing) throw new HttpError(404, 'Receta no encontrada');
 
     if (req.user!.role !== 'admin' && existing.author_id !== req.user!.id) {
       throw new HttpError(403, 'No tienes permiso para eliminar esta receta');
     }
 
+    const candidateOrphans = collectRecipeUploadUrls(existing);
     await prisma.recipe.delete({ where: { id } });
+    await cleanupOrphanUploadUrls(candidateOrphans);
+
+    await recordAuditLog({
+      action: 'RECIPE_DELETED',
+      target: existing.title,
+      details: `Slug: ${existing.slug}`,
+      req,
+    });
+
     res.json({ ok: true });
   } catch (err) {
     next(err);

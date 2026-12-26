@@ -16,6 +16,9 @@ const ALLOWED_MIMES = new Set([
   'image/gif',
 ]);
 
+// Max 40 Megapixels (~8000x5000) to protect Raspberry Pi RAM from decompression/image bombs
+const MAX_INPUT_PIXELS = 40_000_000;
+
 export const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -39,6 +42,16 @@ export async function handleImageUpload(req: Request, res: Response, next: NextF
 
     await fs.mkdir(config.uploadsDir, { recursive: true });
 
+    // Validate image header & pixel dimensions before allocating resize pipelines
+    try {
+      await sharp(req.file.buffer, { limitInputPixels: MAX_INPUT_PIXELS }).metadata();
+    } catch (metaErr: any) {
+      if (String(metaErr?.message || '').includes('pixel limit')) {
+        throw new HttpError(400, 'La imagen supera las dimensiones máximas permitidas (40 MP)');
+      }
+      throw new HttpError(400, 'El archivo subido no es una imagen válida');
+    }
+
     const id = crypto.randomUUID();
     const mainFilename = `${id}.webp`;
     const thumbFilename = `${id}-thumb.webp`;
@@ -46,9 +59,9 @@ export async function handleImageUpload(req: Request, res: Response, next: NextF
     const mainPath = path.join(config.uploadsDir, mainFilename);
     const thumbPath = path.join(config.uploadsDir, thumbFilename);
 
-    // Auto-orient mobile camera EXIF and optimize into WebP for Raspberry Pi storage & fast mobile loading
+    // Auto-orient EXIF, strip private GPS/camera EXIF metadata, and encode into lightweight WebP
     await Promise.all([
-      sharp(req.file.buffer)
+      sharp(req.file.buffer, { limitInputPixels: MAX_INPUT_PIXELS })
         .rotate()
         .resize({
           width: 1400,
@@ -58,7 +71,7 @@ export async function handleImageUpload(req: Request, res: Response, next: NextF
         })
         .webp({ quality: 82 })
         .toFile(mainPath),
-      sharp(req.file.buffer)
+      sharp(req.file.buffer, { limitInputPixels: MAX_INPUT_PIXELS })
         .rotate()
         .resize({
           width: 640,

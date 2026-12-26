@@ -108,6 +108,7 @@ export async function ensureDefaultCategories(prisma: PrismaClient) {
 export async function ensureDefaultSettings(prisma: PrismaClient) {
   const defaults: Array<[string, string]> = [
     ['allow_public_registration', 'true'],
+    ['allow_search_indexing', 'true'],
     ['site_title', 'recetario'],
     ['site_subtitle', 'Cocina casera hecha a mano y con robot de cocina'],
   ];
@@ -147,6 +148,7 @@ export async function seedShowcaseRecipes(prisma: PrismaClient, authorId: number
       difficulty: 'medium',
       status: 'published',
       is_featured: true,
+      dietary_tags: ['congelable'],
       tips:
         '• Deja atemperar la leche o infusiónala antes durante 10 minutos con un hueso de jamón para multiplicar el sabor.\n• Deja reposar la masa tapada con film a piel en la nevera de un día para otro: bolearlas será mucho más fácil.\n• Fríe en tandas pequeñas a 180 °C para que no baje la temperatura del aceite y no se abran.',
       source_name: 'Recetario tradicional de casa',
@@ -219,6 +221,7 @@ export async function seedShowcaseRecipes(prisma: PrismaClient, authorId: number
       difficulty: 'easy',
       status: 'published',
       is_featured: true,
+      dietary_tags: ['vegetariano', 'sin-gluten'],
       tips:
         '• Usa siempre arroz variedad Carnaroli o Arborio: liberan el almidón necesario sin pasarse.\n• El secreto del mantecado es añadir la mantequilla muy fría y el parmesano con el motor ya apagado, removiendo con la espátula y dejando reposar 2 minutos antes de emplatar.',
       source_name: 'Adaptación propia para robot de cocina',

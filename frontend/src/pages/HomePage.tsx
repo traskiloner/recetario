@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChefHat, Plus, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
-import type { CategoryDTO, RecipeSummaryDTO } from '@recetario/shared';
+import { ChefHat, Clock, Plus, RotateCcw, Search, SlidersHorizontal, Tag, X } from 'lucide-react';
+import {
+  DIETARY_TAG_LABELS,
+  DIETARY_TAG_OPTIONS,
+  type CategoryDTO,
+  type RecipeSummaryDTO,
+} from '@recetario/shared';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { CategoryIcon } from '../components/CategoryIcon';
@@ -21,6 +26,8 @@ export function HomePage() {
   const selectedMethod = searchParams.get('metodo') || '';
   const selectedCourse = searchParams.get('plato') || '';
   const selectedDifficulty = searchParams.get('dificultad') || '';
+  const selectedMaxMinutes = searchParams.get('tiempo') || '';
+  const selectedTag = searchParams.get('etiqueta') || '';
   const page = Math.max(1, Number(searchParams.get('pagina') || 1));
 
   const [searchInput, setSearchInput] = useState(search);
@@ -29,13 +36,12 @@ export function HomePage() {
     setSearchInput(search);
   }, [search]);
 
-  // Debounce search input into URL query param
   useEffect(() => {
     const handle = window.setTimeout(() => {
       if (searchInput.trim() !== search) {
         updateFilter('q', searchInput.trim());
       }
-    }, 280);
+    }, 260);
     return () => window.clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInput]);
@@ -53,6 +59,8 @@ export function HomePage() {
         method: selectedMethod || undefined,
         course: selectedCourse || undefined,
         difficulty: selectedDifficulty || undefined,
+        maxMinutes: selectedMaxMinutes || undefined,
+        tag: selectedTag || undefined,
         page,
         pageSize: 18,
       })
@@ -74,7 +82,15 @@ export function HomePage() {
     return () => {
       active = false;
     };
-  }, [search, selectedMethod, selectedCourse, selectedDifficulty, page]);
+  }, [
+    search,
+    selectedMethod,
+    selectedCourse,
+    selectedDifficulty,
+    selectedMaxMinutes,
+    selectedTag,
+    page,
+  ]);
 
   function updateFilter(key: string, value: string) {
     const next = new URLSearchParams(searchParams);
@@ -96,11 +112,18 @@ export function HomePage() {
 
   const methodCategories = categories.filter((c) => c.kind === 'method');
   const courseCategories = categories.filter((c) => c.kind === 'course');
-  const hasFilters = Boolean(search || selectedMethod || selectedCourse || selectedDifficulty);
+  const hasFilters = Boolean(
+    search ||
+      selectedMethod ||
+      selectedCourse ||
+      selectedDifficulty ||
+      selectedMaxMinutes ||
+      selectedTag
+  );
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 md:pt-10">
-      {/* Editorial Hero & Instant Search */}
+      {/* Editorial Hero & Accent-Insensitive Instant Search */}
       <section className="relative rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-warm)] p-6 sm:p-8 md:p-10 mb-8 overflow-hidden shadow-xs">
         <div
           aria-hidden="true"
@@ -112,7 +135,7 @@ export function HomePage() {
         />
 
         <div className="relative max-w-2xl">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-[var(--accent-terracotta-soft)] text-[var(--accent-terracotta)] mb-3">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-[var(--accent-sage-soft)] text-[var(--accent-sage)] mb-3">
             <ChefHat className="w-3.5 h-3.5" />
             Recetario gastronómico
           </span>
@@ -121,7 +144,7 @@ export function HomePage() {
           </h1>
           <p className="text-sm sm:text-base text-[var(--text-secondary)] mb-6">
             Explora nuestras recetas paso a paso con tiempos exactos, calculadora automática de
-            comensales, trucos de cocina y fuentes originales.
+            comensales, lista de la compra, trucos de cocina y fuentes originales.
           </p>
 
           {/* Search input */}
@@ -131,7 +154,7 @@ export function HomePage() {
               type="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Buscar por receta, ingrediente (ej. arroz, jamón) o truco..."
+              placeholder="Buscar con o sin tildes (ej. calabacin, jamon, arroz)..."
               className="w-full pl-12 pr-11 py-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-[var(--accent-terracotta)] transition"
             />
             {searchInput && (
@@ -151,7 +174,7 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Filter Bar: Method ("Hecho a mano", "Robot de cocina"...) + Dish Type */}
+      {/* Filter Bar: Method + Dish Type + Time & Dietary Tags */}
       <section id="metodo" className="space-y-4 mb-8">
         {methodCategories.length > 0 && (
           <div>
@@ -170,7 +193,7 @@ export function HomePage() {
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-2 overflow-x-auto pb-1.5 no-scrollbar">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1.5">
               <button
                 type="button"
                 onClick={() => updateFilter('metodo', '')}
@@ -218,8 +241,8 @@ export function HomePage() {
           </div>
         )}
 
-        {/* Course & Difficulty pills */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        {/* Course, Quick Time, Dietary Tags & Difficulty */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {courseCategories.length > 0 && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               <button
@@ -254,19 +277,57 @@ export function HomePage() {
             </div>
           )}
 
-          <div className="flex items-center gap-2 shrink-0">
-            <SlidersHorizontal className="w-4 h-4 text-[var(--text-muted)]" />
-            <select
-              value={selectedDifficulty}
-              onChange={(e) => updateFilter('dificultad', e.target.value)}
-              aria-label="Filtrar por dificultad"
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-warm)] text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-terracotta)]"
-            >
-              <option value="">Cualquier dificultad</option>
-              <option value="easy">Dificultad: Fácil</option>
-              <option value="medium">Dificultad: Media</option>
-              <option value="hard">Dificultad: Elaborada</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Time filter */}
+            <div className="inline-flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              <select
+                value={selectedMaxMinutes}
+                onChange={(e) => updateFilter('tiempo', e.target.value)}
+                aria-label="Filtrar por tiempo máximo"
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-warm)] text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-terracotta)]"
+              >
+                <option value="">Cualquier tiempo</option>
+                <option value="15">En ≤ 15 min</option>
+                <option value="30">En ≤ 30 min</option>
+                <option value="45">En ≤ 45 min</option>
+                <option value="60">En ≤ 1 hora</option>
+              </select>
+            </div>
+
+            {/* Quick dietary/batch tag filter */}
+            <div className="inline-flex items-center gap-1.5">
+              <Tag className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              <select
+                value={selectedTag}
+                onChange={(e) => updateFilter('etiqueta', e.target.value)}
+                aria-label="Filtrar por etiqueta"
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-warm)] text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-terracotta)]"
+              >
+                <option value="">Etiquetas rápidas</option>
+                {DIETARY_TAG_OPTIONS.map((tagKey) => (
+                  <option key={tagKey} value={tagKey}>
+                    {DIETARY_TAG_LABELS[tagKey]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Difficulty */}
+            <div className="inline-flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              <select
+                value={selectedDifficulty}
+                onChange={(e) => updateFilter('dificultad', e.target.value)}
+                aria-label="Filtrar por dificultad"
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--bg-surface)] border border-[var(--border-warm)] text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-terracotta)]"
+              >
+                <option value="">Cualquier dificultad</option>
+                <option value="easy">Dificultad: Fácil</option>
+                <option value="medium">Dificultad: Media</option>
+                <option value="hard">Dificultad: Elaborada</option>
+              </select>
+            </div>
           </div>
         </div>
       </section>

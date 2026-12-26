@@ -17,6 +17,8 @@ export function LoginPage() {
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [websiteHoneypot, setWebsiteHoneypot] = useState('');
+  const [formLoadedAt] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [pendingSuccessMessage, setPendingSuccessMessage] = useState('');
@@ -40,7 +42,14 @@ export function LoginPage() {
         setSession(auth);
         navigate('/');
       } else {
-        const res = await api.register({ username, displayName, email, password });
+        const res = await api.register({
+          username,
+          displayName,
+          email,
+          password,
+          website: websiteHoneypot,
+          formLoadedAt,
+        });
         setPendingSuccessMessage(
           res.message ||
             'Solicitud enviada. El administrador debe aprobar tu cuenta antes de poder iniciar sesión.'
@@ -201,10 +210,27 @@ export function LoginPage() {
           </div>
 
           {mode === 'register' && (
-            <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] bg-[var(--bg-canvas)] p-3 rounded-xl border border-[var(--border-warm)]">
-              <Clock className="w-4 h-4 text-[var(--accent-terracotta)] shrink-0" />
-              <span>Tu cuenta requerirá la aprobación del administrador antes del primer acceso.</span>
-            </div>
+            <>
+              {/* Anti-bot Honeypot field (hidden from screen & accessibility tree) */}
+              <div aria-hidden="true" className="hidden">
+                <label>
+                  Website
+                  <input
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={websiteHoneypot}
+                    onChange={(e) => setWebsiteHoneypot(e.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] bg-[var(--bg-canvas)] p-3 rounded-xl border border-[var(--border-warm)]">
+                <Clock className="w-4 h-4 text-[var(--accent-terracotta)] shrink-0" />
+                <span>
+                  Tu cuenta requerirá la aprobación del administrador antes del primer acceso.
+                </span>
+              </div>
+            </>
           )}
 
           <button

@@ -1,14 +1,20 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  Archive,
   BookOpen,
   Check,
   Clock,
   FolderKanban,
   KeyRound,
   Loader2,
+  LockOpen,
   Plus,
+  Printer,
+  RefreshCw,
   Save,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   UserCheck,
@@ -18,6 +24,7 @@ import {
 } from 'lucide-react';
 import type {
   AdminStatsDTO,
+  AuditLogDTO,
   CategoryDTO,
   CategoryKind,
   UserDTO,
@@ -33,16 +40,19 @@ import {
 export function AdminPage() {
   const { user: currentUser, refreshSystemStatus } = useAuth();
 
-  const [tab, setTab] = useState<'overview' | 'users' | 'categories'>('overview');
+  const [tab, setTab] = useState<'overview' | 'users' | 'categories' | 'audit'>('overview');
   const [stats, setStats] = useState<AdminStatsDTO | null>(null);
   const [users, setUsers] = useState<UserDTO[]>([]);
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogDTO[]>([]);
   const [loading, setLoading] = useState(true);
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
   // Site settings state
   const [allowPublicRegistration, setAllowPublicRegistration] = useState(true);
+  const [allowSearchIndexing, setAllowSearchIndexing] = useState(true);
   const [siteTitle, setSiteTitle] = useState('recetario');
   const [siteSubtitle, setSiteSubtitle] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
@@ -66,17 +76,20 @@ export function AdminPage() {
   async function loadAll() {
     setLoading(true);
     try {
-      const [st, us, cats] = await Promise.all([
+      const [st, us, cats, logs] = await Promise.all([
         api.getAdminStats(),
         api.listUsers(),
         api.getCategories(true),
+        api.listAuditLogs().catch(() => []),
       ]);
       setStats(st);
       setAllowPublicRegistration(st.allowPublicRegistration);
+      setAllowSearchIndexing(st.allowSearchIndexing);
       setSiteTitle(st.siteTitle);
       setSiteSubtitle(st.siteSubtitle);
       setUsers(us);
       setCategories(cats);
+      setAuditLogs(logs);
     } catch (err: any) {
       setError(err.message || 'Error cargando panel de administración');
     } finally {
@@ -90,7 +103,7 @@ export function AdminPage() {
 
   function notify(msg: string) {
     setFeedback(msg);
-    setTimeout(() => setFeedback(''), 3000);
+    setTimeout(() => setFeedback(''), 3200);
   }
 
   async function handleSaveSettings(e: React.FormEvent) {
@@ -100,6 +113,7 @@ export function AdminPage() {
     try {
       const updated = await api.updateAdminSettings({
         allowPublicRegistration,
+        allowSearchIndexing,
         siteTitle,
         siteSubtitle,
       });
@@ -111,6 +125,24 @@ export function AdminPage() {
     } finally {
       setSavingSettings(false);
     }
+  }
+
+  async function handleDownloadBackup() {
+    setError('');
+    setDownloadingBackup(true);
+    try {
+      await api.downloadBackupZip();
+      notify('Copia de seguridad (.zip con recetas y fotos WebP) descargada');
+    } catch (err: any) {
+      setError(err.message || 'Error al generar el backup');
+    } finally {
+      setDownloadingBackup(false);
+    }
+  }
+
+  async function handleRefreshAudit() {
+    const logs = await api.listAuditLogs().catch(() => []);
+    setAuditLogs(logs);
   }
 
   async function handleCreateUser(e: React.FormEvent) {
@@ -151,6 +183,17 @@ export function AdminPage() {
         prev ? { ...prev, pendingUsers: Math.max(0, prev.pendingUsers - 1) } : prev
       );
       notify(`Cuenta de ${u.displayName} (@${u.username}) aprobada`);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
+  async function handleUnlockUser(u: UserDTO) {
+    setError('');
+    try {
+      const updated = await api.adminUpdateUser(u.id, { unlockAccount: true });
+      setUsers((prev) => prev.map((x) => (x.id === u.id ? updated : x)));
+      notify(`Cuenta de @${u.username} desbloqueada`);
     } catch (err: any) {
       setError(err.message);
     }
@@ -304,7 +347,7 @@ export function AdminPage() {
             }`}
           >
             <Settings className="w-4 h-4" />
-            <span>Ajustes y resumen</span>
+            <span>Ajustes y backups</span>
           </button>
 
           <button
@@ -337,6 +380,22 @@ export function AdminPage() {
             <FolderKanban className="w-4 h-4" />
             <span>Categorías ({categories.length})</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTab('audit');
+              handleRefreshAudit();
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+              tab === 'audit'
+                ? 'bg-[var(--accent-sage)] text-white border-transparent'
+                : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-warm)]'
+            }`}
+          >
+            <ShieldAlert className="w-4 h-4" />
+            <span>Auditoría</span>
+          </button>
         </div>
       </div>
 
@@ -353,7 +412,7 @@ export function AdminPage() {
         </div>
       )}
 
-      {/* TAB 1: Overview & Settings */}
+      {/* TAB 1: Overview, Backups & Settings */}
       {tab === 'overview' && stats && (
         <div className="space-y-8">
           {pendingUsersList.length > 0 && (
@@ -424,69 +483,124 @@ export function AdminPage() {
             </div>
           </div>
 
-          <form
-            onSubmit={handleSaveSettings}
-            className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-warm)] p-6 sm:p-8 space-y-5 max-w-2xl"
-          >
-            <h2 className="font-serif-display text-xl font-bold">Ajustes generales del sitio</h2>
-
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5">
-                Título en cabecera y logotipo
-              </label>
-              <input
-                type="text"
-                required
-                value={siteTitle}
-                onChange={(e) => setSiteTitle(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5">
-                Subtítulo de portada
-              </label>
-              <input
-                type="text"
-                value={siteSubtitle}
-                onChange={(e) => setSiteSubtitle(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] text-sm"
-              />
-            </div>
-
-            <label className="flex items-start gap-3 p-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={allowPublicRegistration}
-                onChange={(e) => setAllowPublicRegistration(e.target.checked)}
-                className="mt-0.5 w-4 h-4 accent-[var(--accent-terracotta)]"
-              />
-              <div className="text-xs sm:text-sm">
-                <strong className="block text-[var(--text-primary)]">
-                  Permitir solicitudes de registro de usuarios (con aprobación de administrador)
-                </strong>
-                <span className="text-[var(--text-secondary)]">
-                  Cuando está activo, los visitantes pueden enviar el formulario "Solicitar cuenta",
-                  pero no podrán acceder ni publicar hasta que tú apruebes su cuenta en la pestaña
-                  Usuarios. Si lo desactivas, se oculta incluso el formulario de solicitud.
-                </span>
-              </div>
-            </label>
-
-            <button
-              type="submit"
-              disabled={savingSettings}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold bg-[var(--accent-terracotta)] hover:bg-[var(--accent-terracotta-hover)] text-white transition cursor-pointer"
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <form
+              onSubmit={handleSaveSettings}
+              className="lg:col-span-7 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-warm)] p-6 sm:p-8 space-y-5"
             >
-              {savingSettings ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Save className="w-4 h-4" />
-              )}
-              Guardar ajustes
-            </button>
-          </form>
+              <h2 className="font-serif-display text-xl font-bold">Ajustes generales y SEO</h2>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5">
+                  Título en cabecera y logotipo
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={siteTitle}
+                  onChange={(e) => setSiteTitle(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5">
+                  Subtítulo de portada
+                </label>
+                <input
+                  type="text"
+                  value={siteSubtitle}
+                  onChange={(e) => setSiteSubtitle(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] text-sm"
+                />
+              </div>
+
+              <label className="flex items-start gap-3 p-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowPublicRegistration}
+                  onChange={(e) => setAllowPublicRegistration(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[var(--accent-terracotta)]"
+                />
+                <div className="text-xs sm:text-sm">
+                  <strong className="block text-[var(--text-primary)]">
+                    Permitir solicitudes de cuenta (con aprobación obligatoria del admin)
+                  </strong>
+                  <span className="text-[var(--text-secondary)]">
+                    Incluye protección anti-bots (honeypot + límite horario por IP). Ninguna cuenta
+                    puede acceder hasta que la apruebes.
+                  </span>
+                </div>
+              </label>
+
+              <label className="flex items-start gap-3 p-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowSearchIndexing}
+                  onChange={(e) => setAllowSearchIndexing(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[var(--accent-sage)]"
+                />
+                <div className="text-xs sm:text-sm">
+                  <strong className="block text-[var(--text-primary)]">
+                    Permitir indexación SEO en Google (`sitemap.xml` y `schema.org/Recipe`)
+                  </strong>
+                  <span className="text-[var(--text-secondary)]">
+                    Si lo desactivas, `robots.txt` pedirá a buscadores y rastreadores de IA
+                    (`GPTBot`, `CCBot`) que no indexen tus recetas.
+                  </span>
+                </div>
+              </label>
+
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold bg-[var(--accent-terracotta)] hover:bg-[var(--accent-terracotta-hover)] text-white transition cursor-pointer"
+              >
+                {savingSettings ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4" />
+                )}
+                Guardar ajustes
+              </button>
+            </form>
+
+            {/* Backup & Printable Book Panel */}
+            <div className="lg:col-span-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-warm)] p-6 sm:p-8 space-y-5">
+              <h2 className="font-serif-display text-xl font-bold">
+                Copias de seguridad y Libro PDF
+              </h2>
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                Además del contenedor automático `recetario_db_backup` (que guarda un `pg_dump`
+                diario en Portainer), puedes descargar aquí todas tus recetas junto con sus
+                fotografías WebP o generar el libro maquetado en PDF.
+              </p>
+
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={downloadingBackup}
+                  onClick={handleDownloadBackup}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-bold bg-[var(--accent-sage)] text-white hover:opacity-90 transition cursor-pointer disabled:opacity-50"
+                >
+                  {downloadingBackup ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Archive className="w-4 h-4" />
+                  )}
+                  <span>Descargar Backup Completo (.zip)</span>
+                </button>
+
+                <Link
+                  to="/libro"
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-bold border border-[var(--border-warm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] transition"
+                >
+                  <Printer className="w-4 h-4 text-[var(--accent-terracotta)]" />
+                  <span>Abrir Libro Recetario Completo (PDF)</span>
+                </Link>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -587,7 +701,6 @@ export function AdminPage() {
           </form>
 
           <div className="lg:col-span-8 space-y-6">
-            {/* Pending Approval Requests Section */}
             {pendingUsersList.length > 0 && (
               <div className="rounded-3xl bg-[var(--accent-amber-soft)] border border-[var(--accent-amber-border)] p-5 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-amber-text)]">
@@ -638,7 +751,6 @@ export function AdminPage() {
               </div>
             )}
 
-            {/* Approved Users List */}
             <div className="space-y-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
                 Usuarios aprobados ({approvedUsersList.length})
@@ -649,7 +761,7 @@ export function AdminPage() {
                   className="p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-warm)] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-base">{u.displayName}</span>
                       <span className="text-xs text-[var(--text-muted)]">@{u.username}</span>
                       <span
@@ -666,6 +778,11 @@ export function AdminPage() {
                           Desactivado
                         </span>
                       )}
+                      {u.isLocked && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-600 text-white">
+                          Bloqueado temporalmente
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-[var(--text-secondary)] mt-0.5">
                       {u.email} ·{' '}
@@ -676,6 +793,17 @@ export function AdminPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {u.isLocked && (
+                      <button
+                        type="button"
+                        onClick={() => handleUnlockUser(u)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500 text-white cursor-pointer"
+                      >
+                        <LockOpen className="w-3.5 h-3.5" />
+                        Desbloquear
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => handleToggleUserRole(u)}
@@ -864,6 +992,90 @@ export function AdminPage() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* TAB 4: Security & Audit Logs */}
+      {tab === 'audit' && (
+        <div className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-warm)] p-5 sm:p-7">
+          <div className="flex items-center justify-between gap-3 mb-5">
+            <div>
+              <h2 className="font-serif-display text-xl font-bold">
+                Registro de seguridad y auditoría
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Últimos 150 eventos de autenticación, bloqueos anti-fuerza bruta, registros y
+                acciones administrativas.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleRefreshAudit}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-[var(--border-warm)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Actualizar
+            </button>
+          </div>
+
+          {auditLogs.length === 0 ? (
+            <p className="text-sm text-[var(--text-muted)] py-8 text-center">
+              Aún no hay eventos registrados.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--border-warm)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <th className="py-2.5 pr-3">Fecha</th>
+                    <th className="py-2.5 pr-3">Acción</th>
+                    <th className="py-2.5 pr-3">Actor</th>
+                    <th className="py-2.5 pr-3">Objetivo</th>
+                    <th className="py-2.5 pr-3">IP</th>
+                    <th className="py-2.5">Detalles</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-warm)]/60">
+                  {auditLogs.map((log) => {
+                    const isWarning =
+                      log.action.includes('FAILED') ||
+                      log.action.includes('LOCKED') ||
+                      log.action.includes('SPAM') ||
+                      log.action.includes('DELETED');
+                    return (
+                      <tr key={log.id}>
+                        <td className="py-2.5 pr-3 whitespace-nowrap text-xs text-[var(--text-muted)]">
+                          {new Date(log.createdAt).toLocaleString('es-ES')}
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                              isWarning
+                                ? 'bg-red-500/15 text-red-600'
+                                : 'bg-[var(--accent-sage-soft)] text-[var(--accent-sage)]'
+                            }`}
+                          >
+                            {log.action}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap font-medium">
+                          {log.actorUsername ? `@${log.actorUsername}` : '—'}
+                        </td>
+                        <td className="py-2.5 pr-3">{log.target || '—'}</td>
+                        <td className="py-2.5 pr-3 font-mono text-xs text-[var(--text-muted)]">
+                          {log.ipAddress || '—'}
+                        </td>
+                        <td className="py-2.5 text-xs text-[var(--text-secondary)]">
+                          {log.details || '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

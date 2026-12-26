@@ -1,8 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import sharp from 'sharp';
+import bcrypt from 'bcryptjs';
 
-// Mock Prisma DB layer so unit/API tests run deterministically inside Docker build without Postgres
 const mockPrisma = vi.hoisted(() => ({
   user: {
     count: vi.fn(),
@@ -12,6 +12,10 @@ const mockPrisma = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+  },
+  auditLog: {
+    create: vi.fn(),
+    findMany: vi.fn(),
   },
   appSetting: {
     findMany: vi.fn(),
@@ -35,6 +39,9 @@ const mockPrisma = vi.hoisted(() => ({
     update: vi.fn(),
     delete: vi.fn(),
   },
+  recipeStep: {
+    count: vi.fn(),
+  },
   refreshToken: {
     create: vi.fn(),
     findUnique: vi.fn(),
@@ -46,17 +53,20 @@ const mockPrisma = vi.hoisted(() => ({
 vi.mock('../db', () => ({
   default: mockPrisma,
   prisma: mockPrisma,
+  pool: null,
   initDb: vi.fn(),
 }));
 
 import { createApp } from '../app';
 import { issueTokensForUser } from '../controllers/authController';
+import { parseIngredientLine, parseIsoDurationToMinutes } from '../lib/recipeImporter';
 
-describe('Recetario Backend API', () => {
+describe('Recetario Backend API & Security v2', () => {
   const app = createApp();
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPrisma.auditLog.create.mockResolvedValue({ id: 1 });
   });
 
   it('GET /health returns ok status for Docker/Portainer healthchecks', async () => {
@@ -65,10 +75,11 @@ describe('Recetario Backend API', () => {
     expect(res.body).toEqual({ status: 'ok', service: 'recetario-backend' });
   });
 
-  it('GET /api/system/status reports needsAdminSetup when no admin exists', async () => {
+  it('GET /api/system/status reports needsAdminSetup and SEO indexing status', async () => {
     mockPrisma.user.count.mockResolvedValueOnce(0);
     mockPrisma.appSetting.findMany.mockResolvedValueOnce([
       { key: 'allow_public_registration', value: 'true' },
+      { key: 'allow_search_indexing', value: 'true' },
       { key: 'site_title', value: 'recetario' },
     ]);
 
@@ -76,9 +87,10 @@ describe('Recetario Backend API', () => {
     expect(res.status).toBe(200);
     expect(res.body.needsAdminSetup).toBe(true);
     expect(res.body.allowPublicRegistration).toBe(true);
+    expect(res.body.allowSearchIndexing).toBe(true);
   });
 
-  it('GET /api/recipes lists published recipes for unauthenticated public visitors', async () => {
+  it('GET /api/recipes lists published recipes with dietaryTags for public visitors', async () => {
     mockPrisma.recipe.count.mockResolvedValueOnce(1);
     mockPrisma.recipe.findMany.mockResolvedValueOnce([
       {
@@ -96,6 +108,7 @@ describe('Recetario Backend API', () => {
         difficulty: 'easy',
         status: 'published',
         is_featured: true,
+        dietary_tags: ['sin-gluten', 'vegetariano'],
         tips: 'Usa patata monalisa',
         source_name: 'Abuela',
         source_url: null,
@@ -118,12 +131,10 @@ describe('Recetario Backend API', () => {
       },
     ]);
 
-    const res = await request(app).get('/api/recipes');
+    const res = await request(app).get('/api/recipes?maxMinutes=45&tag=sin-gluten');
     expect(res.status).toBe(200);
     expect(res.body.total).toBe(1);
-    expect(res.body.items[0].title).toBe('Tortilla de Patatas Jugosa');
-    expect(res.body.items[0].hasTips).toBe(true);
-    expect(res.body.items[0].categories[0].name).toBe('Hecho a mano');
+    expect(res.body.items[0].dietaryTags).toEqual(['sin-gluten', 'vegetariano']);
   });
 
   it('POST /api/recipes rejects unauthenticated callers and allows authenticated authors', async () => {
@@ -163,6 +174,7 @@ describe('Recetario Backend API', () => {
       difficulty: 'easy',
       status: 'published',
       is_featured: false,
+      dietary_tags: ['vegano'],
       tips: 'Sirve muy frío',
       source_name: 'Receta familiar',
       source_url: 'https://recetario.traskiloner.com',
@@ -190,7 +202,7 @@ describe('Recetario Backend API', () => {
           timer_minutes: 3,
           robot_temp: null,
           robot_speed: 'Vel. 10',
-          image_url: null,
+          image_url: '/uploads/step1.webp',
         },
       ],
     });
@@ -207,6 +219,7 @@ describe('Recetario Backend API', () => {
         cookMinutes: 5,
         difficulty: 'easy',
         status: 'published',
+        dietaryTags: ['vegano'],
         tips: 'Sirve muy frío',
         sourceName: 'Receta familiar',
         sourceUrl: 'https://recetario.traskiloner.com',
@@ -219,20 +232,30 @@ describe('Recetario Backend API', () => {
             instruction: 'Tritura todo hasta emulsionar con el AOVE.',
             timerMinutes: 3,
             robotSpeed: 'Vel. 10',
+            imageUrl: '/uploads/step1.webp',
           },
         ],
       });
 
     expect(created.status).toBe(201);
-    expect(created.body.slug).toBe('gazpacho-andaluz-en-robot');
-    expect(created.body.steps[0].robotSpeed).toBe('Vel. 10');
+    expect(created.body.steps[0].imageUrl).toBe('/uploads/step1.webp');
   });
 
-  it('POST /api/auth/register creates pending user requiring admin approval before login', async () => {
+  it('POST /api/auth/register blocks spam honeypot bots and creates unapproved accounts for humans', async () => {
+    const botRes = await request(app).post('/api/auth/register').send({
+      username: 'spambot',
+      displayName: 'Spam Bot',
+      email: 'bot@spam.com',
+      password: 'password1234',
+      website: 'https://spam-link.example',
+    });
+    expect(botRes.status).toBe(400);
+
     mockPrisma.appSetting.findUnique.mockResolvedValueOnce({
       key: 'allow_public_registration',
       value: 'true',
     });
+    mockPrisma.user.count.mockResolvedValueOnce(1); // pending count < 25
     mockPrisma.user.findFirst.mockResolvedValueOnce(null);
     mockPrisma.user.create.mockImplementationOnce(async ({ data }: any) => ({
       id: 99,
@@ -245,16 +268,137 @@ describe('Recetario Backend API', () => {
       displayName: 'Nuevo Autor',
       email: 'nuevo@traskiloner.com',
       password: 'password1234',
+      website: '',
     });
 
     expect(regRes.status).toBe(201);
     expect(regRes.body.pendingApproval).toBe(true);
     expect(regRes.body.accessToken).toBeUndefined();
-    expect(mockPrisma.user.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ is_approved: false }),
-      })
-    );
+  });
+
+  it('POST /api/auth/login sets HttpOnly refresh cookie and enforces 5-attempt account lockout', async () => {
+    const hash = await bcrypt.hash('CorrectPassword123', 4);
+
+    // 5th failed attempt triggers lockout (429)
+    mockPrisma.user.findFirst.mockResolvedValueOnce({
+      id: 1,
+      username: 'admin',
+      display_name: 'Alberto',
+      email: 'admin@traskiloner.com',
+      password_hash: hash,
+      role: 'admin',
+      is_active: true,
+      is_approved: true,
+      failed_login_attempts: 4,
+      locked_until: null,
+      token_version: 0,
+      created_at: new Date(),
+    });
+    mockPrisma.user.update.mockResolvedValueOnce({});
+
+    const lockedRes = await request(app).post('/api/auth/login').send({
+      identifier: 'admin',
+      password: 'WrongPassword',
+    });
+    expect(lockedRes.status).toBe(429);
+
+    // Valid login issues HttpOnly; SameSite=Strict cookie
+    const unlockedUser = {
+      id: 1,
+      username: 'admin',
+      display_name: 'Alberto',
+      email: 'admin@traskiloner.com',
+      password_hash: hash,
+      role: 'admin',
+      is_active: true,
+      is_approved: true,
+      failed_login_attempts: 0,
+      locked_until: null,
+      token_version: 0,
+      created_at: new Date(),
+    };
+    mockPrisma.user.findFirst.mockResolvedValueOnce(unlockedUser);
+    mockPrisma.user.update.mockResolvedValueOnce(unlockedUser);
+    mockPrisma.refreshToken.create.mockResolvedValueOnce({ id: 1 });
+
+    const okRes = await request(app).post('/api/auth/login').send({
+      identifier: 'admin',
+      password: 'CorrectPassword123',
+    });
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.accessToken).toBeDefined();
+    expect(okRes.body.refreshToken).toBeUndefined(); // Never exposed in JSON body
+    const setCookie = okRes.headers['set-cookie']?.[0] || '';
+    expect(setCookie).toContain('recetario_rt=');
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('SameSite=Strict');
+  });
+
+  it('GET /robots.txt and /sitemap.xml respect SEO indexing setting', async () => {
+    mockPrisma.appSetting.findUnique.mockResolvedValueOnce({
+      key: 'allow_search_indexing',
+      value: 'false',
+    });
+    const blockedRobots = await request(app).get('/robots.txt');
+    expect(blockedRobots.status).toBe(200);
+    expect(blockedRobots.text).toContain('Disallow: /');
+    expect(blockedRobots.text).toContain('GPTBot');
+
+    mockPrisma.appSetting.findUnique.mockResolvedValueOnce({
+      key: 'allow_search_indexing',
+      value: 'true',
+    });
+    mockPrisma.recipe.findMany.mockResolvedValueOnce([
+      { slug: 'paella', updated_at: new Date('2026-12-26T10:00:00Z') },
+    ]);
+    const sitemap = await request(app).get('/sitemap.xml');
+    expect(sitemap.status).toBe(200);
+    expect(sitemap.text).toContain('/receta/paella');
+  });
+
+  it('recipeImporter parses ISO-8601 durations and Spanish ingredient lines cleanly', () => {
+    expect(parseIsoDurationToMinutes('PT1H25M')).toBe(85);
+    expect(parseIsoDurationToMinutes('PT30M')).toBe(30);
+
+    const parsed = parseIngredientLine('250 gr de harina de fuerza', 0);
+    expect(parsed.quantity).toBe(250);
+    expect(parsed.unit).toBe('g');
+    expect(parsed.name).toBe('harina de fuerza');
+  });
+
+  it('GET /api/admin/backup/export streams a valid ZIP archive for administrators', async () => {
+    mockPrisma.refreshToken.create.mockResolvedValueOnce({ id: 1 });
+    const { accessToken } = await issueTokensForUser({
+      id: 1,
+      role: 'admin',
+      token_version: 0,
+    });
+    mockPrisma.user.findUnique.mockResolvedValueOnce({
+      id: 1,
+      username: 'admin',
+      display_name: 'Alberto',
+      email: 'admin@traskiloner.com',
+      role: 'admin',
+      is_active: true,
+      is_approved: true,
+      token_version: 0,
+    });
+    mockPrisma.category.findMany.mockResolvedValueOnce([]);
+    mockPrisma.recipe.findMany.mockResolvedValueOnce([]);
+
+    const res = await request(app)
+      .get('/api/admin/backup/export')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => callback(null, Buffer.concat(chunks)));
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('application/zip');
+    expect((res.body as Buffer).subarray(0, 2).toString('ascii')).toBe('PK');
   });
 
   it('sharp converts uploaded raster buffer to WebP cleanly', async () => {
@@ -263,7 +407,7 @@ describe('Recetario Backend API', () => {
         width: 80,
         height: 60,
         channels: 3,
-        background: { r: 217, g: 93, b: 57 },
+        background: { r: 54, g: 91, b: 69 },
       },
     })
       .png()

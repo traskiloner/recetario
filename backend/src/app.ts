@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
@@ -8,10 +9,10 @@ import {
   setupAdminSchema,
   loginSchema,
   registerSchema,
-  refreshSchema,
   updateProfileSchema,
   categoryInputSchema,
   categoryUpdateSchema,
+  importRecipeUrlSchema,
   recipeInputSchema,
   adminCreateUserSchema,
   adminUpdateUserSchema,
@@ -20,6 +21,7 @@ import {
 import { config } from './config';
 import { logger } from './logger';
 import { HttpError } from './lib/http';
+import { getClientIp } from './lib/audit';
 import { validateBody } from './middlewares/validate';
 import {
   authMiddleware,
@@ -45,6 +47,7 @@ import {
 import {
   listRecipes,
   getRecipeBySlugOrId,
+  importRecipeUrlHandler,
   createRecipe,
   updateRecipe,
   deleteRecipe,
@@ -53,12 +56,15 @@ import { uploadMiddleware, handleImageUpload } from './controllers/uploadControl
 import {
   getAdminStats,
   updateAdminSettings,
+  listAuditLogs,
+  exportFullBackupZip,
   listUsers,
   adminCreateUser,
   adminUpdateUser,
   adminDeleteUser,
 } from './controllers/adminController';
 import { renderRecipeOpenGraph } from './controllers/ogController';
+import { renderRobotsTxt, renderSitemapXml } from './controllers/seoController';
 
 export function createApp() {
   const app = express();
@@ -83,12 +89,17 @@ export function createApp() {
     })
   );
 
+  app.use(cookieParser());
   app.use(express.json({ limit: '2mb' }));
 
   // Healthcheck for Docker & Portainer
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', service: 'recetario-backend' });
   });
+
+  // SEO & Crawler endpoints
+  app.get('/robots.txt', renderRobotsTxt);
+  app.get('/sitemap.xml', renderSitemapXml);
 
   // Static serving for optimized WebP recipe photos
   app.use(
@@ -102,10 +113,31 @@ export function createApp() {
 
   const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: config.nodeEnv === 'test' ? 1000 : 30,
+    max: config.nodeEnv === 'test' ? 1000 : 25,
+    keyGenerator: (req) => getClientIp(req),
     standardHeaders: true,
     legacyHeaders: false,
-    message: { error: 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.' },
+    message: { error: 'Demasiados intentos de acceso. Espera unos minutos e inténtalo de nuevo.' },
+  });
+
+  const registerLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: config.nodeEnv === 'test' ? 1000 : 4,
+    keyGenerator: (req) => getClientIp(req),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      error: 'Se ha alcanzado el límite de solicitudes de registro desde tu conexión. Inténtalo más tarde.',
+    },
+  });
+
+  const uploadLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: config.nodeEnv === 'test' ? 1000 : 30,
+    keyGenerator: (req) => `${req.user?.id || getClientIp(req)}`,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Demasiadas imágenes subidas seguidas. Espera unos minutos.' },
   });
 
   // System & Setup
@@ -117,10 +149,10 @@ export function createApp() {
     setupInitialAdmin
   );
 
-  // Auth
+  // Auth (uses HttpOnly cookie for refresh token)
   app.post('/api/auth/login', authLimiter, validateBody(loginSchema), login);
-  app.post('/api/auth/register', authLimiter, validateBody(registerSchema), register);
-  app.post('/api/auth/refresh', validateBody(refreshSchema), refresh);
+  app.post('/api/auth/register', registerLimiter, validateBody(registerSchema), register);
+  app.post('/api/auth/refresh', refresh);
   app.post('/api/auth/logout', logout);
   app.get('/api/auth/me', authMiddleware, getMe);
   app.put('/api/auth/profile', authMiddleware, validateBody(updateProfileSchema), updateProfile);
@@ -128,15 +160,23 @@ export function createApp() {
   // Public & Author Recipes / Categories
   app.get('/api/categories', optionalAuthMiddleware, getCategories);
   app.get('/api/recipes', optionalAuthMiddleware, listRecipes);
+  app.post(
+    '/api/recipes/import-url',
+    authMiddleware,
+    uploadLimiter,
+    validateBody(importRecipeUrlSchema),
+    importRecipeUrlHandler
+  );
   app.get('/api/recipes/:slugOrId', optionalAuthMiddleware, getRecipeBySlugOrId);
   app.post('/api/recipes', authMiddleware, validateBody(recipeInputSchema), createRecipe);
   app.put('/api/recipes/:id', authMiddleware, validateBody(recipeInputSchema), updateRecipe);
   app.delete('/api/recipes/:id', authMiddleware, deleteRecipe);
 
-  // Image Uploads (WebP optimization via sharp)
+  // Image Uploads (WebP optimization via sharp + image-bomb protection)
   app.post(
     '/api/uploads/image',
     authMiddleware,
+    uploadLimiter,
     uploadMiddleware.single('image'),
     handleImageUpload
   );
@@ -153,6 +193,8 @@ export function createApp() {
     validateBody(adminSettingsSchema),
     updateAdminSettings
   );
+  app.get('/api/admin/audit-logs', authMiddleware, adminMiddleware, listAuditLogs);
+  app.get('/api/admin/backup/export', authMiddleware, adminMiddleware, exportFullBackupZip);
   app.get('/api/admin/users', authMiddleware, adminMiddleware, listUsers);
   app.post(
     '/api/admin/users',

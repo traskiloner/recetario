@@ -5,6 +5,7 @@ import {
   BookMarked,
   Check,
   Clock,
+  CopyPlus,
   Edit3,
   ExternalLink,
   Flame,
@@ -14,13 +15,16 @@ import {
   Plus,
   Printer,
   Share2,
+  ShoppingBasket,
   Smartphone,
+  Tag,
   Thermometer,
   Timer,
   Trash2,
   Users,
 } from 'lucide-react';
 import {
+  DIETARY_TAG_LABELS,
   detectSourcePlatform,
   formatDuration,
   formatQuantity,
@@ -31,7 +35,9 @@ import {
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useTimer } from '../context/TimerContext';
+import { useShoppingList } from '../context/ShoppingListContext';
 import { CategoryIcon } from '../components/CategoryIcon';
+import { RecipeCard } from '../components/RecipeCard';
 
 const DIFFICULTY_TEXT: Record<string, string> = {
   easy: 'Fácil',
@@ -52,6 +58,7 @@ export function RecipeDetailPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { startTimer } = useTimer();
+  const { addIngredientsFromRecipe } = useShoppingList();
 
   const [recipe, setRecipe] = useState<RecipeDetailDTO | null>(null);
   const [loading, setLoading] = useState(true);
@@ -62,6 +69,7 @@ export function RecipeDetailPage() {
   const [completedSteps, setCompletedSteps] = useState<Set<number>>(new Set());
   const [cookingMode, setCookingMode] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [addedShopping, setAddedShopping] = useState(false);
   const wakeLockRef = useRef<any>(null);
 
   useEffect(() => {
@@ -75,7 +83,7 @@ export function RecipeDetailPage() {
         setServings(data.servings || 4);
         setCheckedIngredients(new Set());
         setCompletedSteps(new Set());
-        document.title = `${data.title} — Recetario`;
+        document.title = `${data.title} — recetario.`;
       })
       .catch((err) => {
         setError(err.message || 'No se pudo cargar la receta');
@@ -83,18 +91,65 @@ export function RecipeDetailPage() {
       .finally(() => setLoading(false));
 
     return () => {
-      document.title = 'Recetario — Cocina a Mano & Robot';
+      document.title = 'recetario. — Traskiloner Kitchen';
     };
   }, [slug]);
 
-  // Screen Wake Lock for hands-free "Modo Cocina" on mobile/tablet
+  // Inject Schema.org Recipe JSON-LD into <head> for Google Rich Results
+  useEffect(() => {
+    if (!recipe || recipe.status !== 'published') return;
+    const jsonLd = {
+      '@context': 'https://schema.org',
+      '@type': 'Recipe',
+      name: recipe.title,
+      description: recipe.summary || undefined,
+      image: recipe.coverImageUrl
+        ? [
+            recipe.coverImageUrl.startsWith('http')
+              ? recipe.coverImageUrl
+              : `${window.location.origin}${recipe.coverImageUrl}`,
+          ]
+        : undefined,
+      author: {
+        '@type': 'Person',
+        name: recipe.author.displayName,
+      },
+      datePublished: recipe.createdAt,
+      prepTime: recipe.prepMinutes ? `PT${recipe.prepMinutes}M` : undefined,
+      cookTime: recipe.cookMinutes ? `PT${recipe.cookMinutes}M` : undefined,
+      totalTime: recipe.totalMinutes ? `PT${recipe.totalMinutes}M` : undefined,
+      recipeYield: `${recipe.servings} ${recipe.servingsUnit}`,
+      recipeCategory: recipe.categories.map((c) => c.name).join(', ') || undefined,
+      recipeIngredient: recipe.ingredients.map((ing) =>
+        [formatQuantity(ing.quantity), ing.unit, ing.name].filter(Boolean).join(' ')
+      ),
+      recipeInstructions: recipe.steps.map((st) => ({
+        '@type': 'HowToStep',
+        position: st.stepNumber,
+        name: st.title || `Paso ${st.stepNumber}`,
+        text: st.instruction,
+      })),
+    };
+
+    const script = document.createElement('script');
+    script.type = 'application/ld+json';
+    script.id = 'recetario-jsonld';
+    script.textContent = JSON.stringify(jsonLd);
+    document.head.appendChild(script);
+
+    return () => {
+      script.remove();
+    };
+  }, [recipe]);
+
+  // Screen Wake Lock for hands-free "Modo Cocina"
   useEffect(() => {
     async function manageWakeLock() {
       if (cookingMode && 'wakeLock' in navigator) {
         try {
           wakeLockRef.current = await (navigator as any).wakeLock.request('screen');
         } catch {
-          // Browser may deny wakeLock on low battery; cookingMode enlarge UI still works
+          // ignore wakeLock restriction
         }
       } else if (wakeLockRef.current) {
         try {
@@ -134,6 +189,18 @@ export function RecipeDetailPage() {
   const canEdit = Boolean(
     user && recipe && (user.role === 'admin' || user.id === recipe.author.id)
   );
+
+  function handleAddToShoppingList() {
+    if (!recipe) return;
+    const scaledList = recipe.ingredients.map((ing) => ({
+      name: ing.name,
+      quantity: scaleQuantity(ing.quantity, recipe.servings, servings),
+      unit: ing.unit,
+    }));
+    addIngredientsFromRecipe(recipe.title, scaledList);
+    setAddedShopping(true);
+    setTimeout(() => setAddedShopping(false), 2600);
+  }
 
   async function handleShare() {
     if (!recipe) return;
@@ -273,6 +340,17 @@ export function RecipeDetailPage() {
             <span>Imprimir</span>
           </button>
 
+          {user && (
+            <Link
+              to={`/nueva-receta?from=${encodeURIComponent(recipe.slug)}`}
+              title="Crear una variante de esta receta (por ejemplo adaptarla a Robot de cocina)"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[var(--bg-surface)] border border-[var(--border-warm)] hover:bg-[var(--bg-subtle)] transition"
+            >
+              <CopyPlus className="w-4 h-4 text-[var(--accent-sage)]" />
+              <span>Versionar</span>
+            </Link>
+          )}
+
           {canEdit && (
             <>
               <Link
@@ -317,6 +395,16 @@ export function RecipeDetailPage() {
               {cat.name}
             </Link>
           ))}
+          {(recipe.dietaryTags || []).map((tag) => (
+            <Link
+              key={tag}
+              to={`/?etiqueta=${encodeURIComponent(tag)}`}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:opacity-80"
+            >
+              <Tag className="w-3 h-3" />
+              {DIETARY_TAG_LABELS[tag] || tag}
+            </Link>
+          ))}
         </div>
 
         <h1 className="font-serif-display text-3xl sm:text-4xl md:text-5xl font-bold text-[var(--text-primary)] leading-tight mb-3">
@@ -330,8 +418,8 @@ export function RecipeDetailPage() {
         )}
 
         <div className="text-xs text-[var(--text-muted)]">
-          Publicada por <strong className="text-[var(--text-secondary)]">{recipe.author.displayName}</strong>{' '}
-          ·{' '}
+          Publicada por{' '}
+          <strong className="text-[var(--text-secondary)]">{recipe.author.displayName}</strong> ·{' '}
           {new Date(recipe.createdAt).toLocaleDateString('es-ES', {
             day: 'numeric',
             month: 'long',
@@ -360,7 +448,9 @@ export function RecipeDetailPage() {
             <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
               Preparación
             </div>
-            <div className="text-sm sm:text-base font-bold">{formatDuration(recipe.prepMinutes)}</div>
+            <div className="text-sm sm:text-base font-bold">
+              {formatDuration(recipe.prepMinutes)}
+            </div>
           </div>
         </div>
 
@@ -372,7 +462,9 @@ export function RecipeDetailPage() {
             <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
               Cocción / Reposo
             </div>
-            <div className="text-sm sm:text-base font-bold">{formatDuration(recipe.cookMinutes)}</div>
+            <div className="text-sm sm:text-base font-bold">
+              {formatDuration(recipe.cookMinutes)}
+            </div>
           </div>
         </div>
 
@@ -384,7 +476,9 @@ export function RecipeDetailPage() {
             <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
               Tiempo total
             </div>
-            <div className="text-sm sm:text-base font-bold">{formatDuration(recipe.totalMinutes)}</div>
+            <div className="text-sm sm:text-base font-bold">
+              {formatDuration(recipe.totalMinutes)}
+            </div>
           </div>
         </div>
 
@@ -403,9 +497,9 @@ export function RecipeDetailPage() {
         </div>
       </section>
 
-      {/* Main 2-Column Layout: Sticky Ingredients (Left) + Steps, Trucos & Fuente (Right) */}
+      {/* Main 2-Column Layout: Sticky Ingredients + Steps, Trucos & Fuente */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column: Ingredients & Approximate Servings Scaler */}
+        {/* Left Column: Ingredients, Servings Scaler & Add to Shopping List */}
         <aside className="print-card lg:col-span-4 lg:sticky lg:top-24 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-warm)] p-5 sm:p-6 shadow-xs">
           <div className="flex items-center justify-between gap-2 mb-3">
             <h2 className="font-serif-display text-2xl font-bold">Ingredientes</h2>
@@ -421,7 +515,7 @@ export function RecipeDetailPage() {
           </div>
 
           {/* Approximate Servings Adjuster */}
-          <div className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] mb-5">
+          <div className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-warm)] mb-4">
             <div className="flex items-center gap-2 min-w-0">
               <Users className="w-4 h-4 text-[var(--accent-sage)] shrink-0" />
               <div className="text-xs sm:text-sm font-medium truncate">
@@ -451,6 +545,29 @@ export function RecipeDetailPage() {
               </button>
             </div>
           </div>
+
+          {/* Add to Shopping List Button */}
+          <button
+            type="button"
+            onClick={handleAddToShoppingList}
+            className={`no-print w-full mb-5 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 border transition cursor-pointer ${
+              addedShopping
+                ? 'bg-[var(--accent-sage)] text-white border-transparent'
+                : 'bg-[var(--accent-sage-soft)] text-[var(--accent-sage)] border-transparent hover:opacity-90'
+            }`}
+          >
+            {addedShopping ? (
+              <>
+                <Check className="w-4 h-4" />
+                <span>Añadidos a tu lista de compra</span>
+              </>
+            ) : (
+              <>
+                <ShoppingBasket className="w-4 h-4" />
+                <span>Añadir a la lista de la compra</span>
+              </>
+            )}
+          </button>
 
           {/* Ingredients List */}
           <div className="space-y-5">
@@ -561,6 +678,17 @@ export function RecipeDetailPage() {
                           {step.instruction}
                         </p>
 
+                        {step.imageUrl && (
+                          <div className="mt-3 rounded-2xl overflow-hidden border border-[var(--border-warm)] max-w-md bg-[var(--bg-subtle)]">
+                            <img
+                              src={step.imageUrl}
+                              alt={step.title || `Paso ${step.stepNumber}`}
+                              loading="lazy"
+                              className="w-full max-h-64 object-cover"
+                            />
+                          </div>
+                        )}
+
                         {/* Robot de cocina badges & Interactive Step Timer */}
                         {(step.robotTemp || step.robotSpeed || step.timerMinutes) && (
                           <div className="flex flex-wrap items-center gap-2 mt-3.5">
@@ -652,6 +780,20 @@ export function RecipeDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Related Recipes */}
+      {recipe.relatedRecipes && recipe.relatedRecipes.length > 0 && (
+        <section className="no-print mt-14 pt-10 border-t border-[var(--border-warm)]">
+          <h2 className="font-serif-display text-2xl font-bold mb-5">
+            Otras recetas relacionadas
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {recipe.relatedRecipes.map((rel) => (
+              <RecipeCard key={rel.id} recipe={rel} />
+            ))}
+          </div>
+        </section>
+      )}
     </article>
   );
 }

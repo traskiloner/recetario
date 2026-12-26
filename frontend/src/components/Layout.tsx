@@ -7,17 +7,20 @@ import {
   Moon,
   Plus,
   ShieldCheck,
+  ShoppingBasket,
   Sun,
   User,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useShoppingList } from '../context/ShoppingListContext';
 import { BrandLogo } from './BrandLogo';
 import { FloatingTimer } from './FloatingTimer';
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, systemStatus, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { pendingCount } = useShoppingList();
   const navigate = useNavigate();
 
   const handleLogout = async () => {
@@ -31,7 +34,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <header className="no-print sticky top-0 z-40 bg-[var(--bg-surface)]/90 backdrop-blur-md border-b border-[var(--border-warm)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 md:h-18 flex items-center justify-between gap-4">
           <Link to="/" className="shrink-0">
-            <BrandLogo siteTitle={systemStatus?.siteTitle || 'Recetario'} />
+            <BrandLogo siteTitle={systemStatus?.siteTitle || 'recetario'} />
           </Link>
 
           {/* Desktop Navigation */}
@@ -48,6 +51,25 @@ export function Layout({ children }: { children: React.ReactNode }) {
               }
             >
               Recetas
+            </NavLink>
+
+            <NavLink
+              to="/lista-compra"
+              className={({ isActive }) =>
+                `inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold transition ${
+                  isActive
+                    ? 'bg-[var(--accent-terracotta-soft)] text-[var(--accent-terracotta)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                }`
+              }
+            >
+              <ShoppingBasket className="w-4 h-4" />
+              <span>Lista compra</span>
+              {pendingCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[11px] font-bold bg-[var(--accent-terracotta)] text-white">
+                  {pendingCount}
+                </span>
+              )}
             </NavLink>
 
             {user && (
@@ -84,6 +106,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           {/* Right Actions */}
           <div className="flex items-center gap-2">
+            {/* Mobile quick shopping list button */}
+            <Link
+              to="/lista-compra"
+              className="md:hidden relative p-2.5 rounded-xl border border-[var(--border-warm)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+              aria-label="Lista de la compra"
+            >
+              <ShoppingBasket className="w-4 h-4" />
+              {pendingCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full text-[10px] font-bold bg-[var(--accent-terracotta)] text-white flex items-center justify-center">
+                  {pendingCount}
+                </span>
+              )}
+            </Link>
+
             <button
               type="button"
               onClick={toggleTheme}
@@ -142,13 +178,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <footer className="no-print hidden md:block border-t border-[var(--border-warm)] bg-[var(--bg-surface)] py-6">
         <div className="max-w-7xl mx-auto px-6 flex items-center justify-between text-xs text-[var(--text-muted)]">
           <div className="flex items-center gap-2">
-            <span className="font-serif-display font-bold text-sm text-[var(--text-primary)]">
-              {systemStatus?.siteTitle || 'Recetario'}
+            <span className="font-bold text-sm text-[var(--text-primary)]">
+              {(systemStatus?.siteTitle || 'recetario').toLowerCase()}.
             </span>
             <span>·</span>
             <span>{systemStatus?.siteSubtitle || 'Cocina a mano y con robot de cocina'}</span>
           </div>
-          <div>recetario.traskiloner.com</div>
+          <div className="flex items-center gap-4">
+            <Link to="/libro" className="hover:underline">
+              Libro PDF completo
+            </Link>
+            <span>recetario.traskiloner.com</span>
+          </div>
         </div>
       </footer>
 
@@ -187,11 +228,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
               <NavLink
                 to="/nueva-receta"
-                className={({ isActive }) =>
-                  `flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold py-1 ${
-                    isActive ? 'text-[var(--accent-terracotta)]' : 'text-[var(--accent-terracotta)]'
-                  }`
-                }
+                className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold py-1 text-[var(--accent-terracotta)]"
               >
                 <div className="w-8 h-8 rounded-xl bg-[var(--accent-terracotta)] text-white flex items-center justify-center shadow-sm">
                   <Plus className="w-5 h-5" />
@@ -222,13 +259,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </>
           ) : (
             <>
-              <a
-                href="/#metodo"
-                className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold py-1 text-[var(--text-muted)]"
+              <NavLink
+                to="/lista-compra"
+                className={({ isActive }) =>
+                  `flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold py-1 ${
+                    isActive ? 'text-[var(--accent-terracotta)]' : 'text-[var(--text-muted)]'
+                  }`
+                }
               >
-                <Plus className="w-5 h-5 rotate-45" />
-                <span>Categorías</span>
-              </a>
+                <ShoppingBasket className="w-5 h-5" />
+                <span>Compra{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
+              </NavLink>
 
               <button
                 type="button"

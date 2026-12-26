@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import type { AuthResponseDTO, SystemStatusDTO, UserDTO } from '@recetario/shared';
-import { api, clearStoredTokens, getStoredTokens, setStoredTokens } from '../lib/api';
+import { api, refreshSessionFromCookie, setAccessToken } from '../lib/api';
 
 interface AuthContextValue {
   user: UserDTO | null;
@@ -26,24 +26,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       setSystemStatus({
         needsAdminSetup: false,
-        allowPublicRegistration: false,
-        siteTitle: 'Recetario',
+        allowPublicRegistration: true,
+        allowSearchIndexing: true,
+        siteTitle: 'recetario',
         siteSubtitle: 'Cocina casera hecha a mano y con robot de cocina',
       });
     }
   }, []);
 
   const refreshUser = useCallback(async () => {
-    const { accessToken, refreshToken } = getStoredTokens();
-    if (!accessToken && !refreshToken) {
-      setUser(null);
-      return;
-    }
     try {
       const me = await api.getMe();
       setUser(me);
     } catch {
-      clearStoredTokens();
+      setAccessToken(null);
       setUser(null);
     }
   }, []);
@@ -51,13 +47,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       setLoading(true);
-      await Promise.all([refreshSystemStatus(), refreshUser()]);
+      await refreshSystemStatus();
+      const restored = await refreshSessionFromCookie();
+      if (restored?.user) {
+        setUser(restored.user);
+      } else {
+        setUser(null);
+      }
       setLoading(false);
     })();
-  }, [refreshSystemStatus, refreshUser]);
+  }, [refreshSystemStatus]);
 
   const setSession = useCallback((auth: AuthResponseDTO) => {
-    setStoredTokens(auth.accessToken, auth.refreshToken);
+    setAccessToken(auth.accessToken);
     setUser(auth.user);
     setSystemStatus((prev) => (prev ? { ...prev, needsAdminSetup: false } : prev));
   }, []);

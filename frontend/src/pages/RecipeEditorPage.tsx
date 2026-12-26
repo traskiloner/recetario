@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowDown,
   ArrowLeft,
@@ -7,18 +7,23 @@ import {
   Bot,
   Camera,
   Check,
+  DownloadCloud,
+  ImagePlus,
   Lightbulb,
   Link2,
   Loader2,
   Plus,
   Save,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
-import type {
-  CategoryDTO,
-  RecipeDifficulty,
-  RecipeStatus,
+import {
+  DIETARY_TAG_LABELS,
+  DIETARY_TAG_OPTIONS,
+  type CategoryDTO,
+  type RecipeDifficulty,
+  type RecipeStatus,
 } from '@recetario/shared';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -40,12 +45,15 @@ interface StepDraft {
   timerMinutes: string;
   robotTemp: string;
   robotSpeed: string;
+  imageUrl: string | null;
 }
 
 const makeKey = () => Math.random().toString(36).slice(2, 10);
 
 export function RecipeEditorPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
+  const duplicateFromSlug = searchParams.get('from');
   const isEditing = Boolean(id);
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -54,6 +62,10 @@ export function RecipeEditorPage() {
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingStepIdx, setUploadingStepIdx] = useState<number | null>(null);
+  const [importUrlInput, setImportUrlInput] = useState('');
+  const [importingUrl, setImportingUrl] = useState(false);
+  const [importSuccess, setImportSuccess] = useState('');
   const [error, setError] = useState('');
 
   // Form fields
@@ -62,6 +74,7 @@ export function RecipeEditorPage() {
   const [coverImageUrl, setCoverImageUrl] = useState<string | null>(null);
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<number[]>([]);
+  const [dietaryTags, setDietaryTags] = useState<string[]>([]);
   const [servings, setServings] = useState('4');
   const [servingsUnit, setServingsUnit] = useState('personas');
   const [prepMinutes, setPrepMinutes] = useState('');
@@ -80,7 +93,15 @@ export function RecipeEditorPage() {
   ]);
 
   const [steps, setSteps] = useState<StepDraft[]>([
-    { key: makeKey(), title: '', instruction: '', timerMinutes: '', robotTemp: '', robotSpeed: '' },
+    {
+      key: makeKey(),
+      title: '',
+      instruction: '',
+      timerMinutes: '',
+      robotTemp: '',
+      robotSpeed: '',
+      imageUrl: null,
+    },
   ]);
 
   useEffect(() => {
@@ -90,20 +111,24 @@ export function RecipeEditorPage() {
         const cats = await api.getCategories(true);
         setCategories(cats);
 
-        if (isEditing && id) {
-          const existing = await api.getRecipe(id);
-          setTitle(existing.title);
+        const targetToLoad = isEditing && id ? id : duplicateFromSlug;
+        if (targetToLoad) {
+          const existing = await api.getRecipe(targetToLoad);
+          setTitle(
+            !isEditing && duplicateFromSlug ? `${existing.title} (Versión)` : existing.title
+          );
           setSummary(existing.summary || '');
           setCoverImageUrl(existing.coverImageUrl);
           setThumbnailUrl(existing.thumbnailUrl);
           setSelectedCategoryIds(existing.categories.map((c) => c.id));
+          setDietaryTags(existing.dietaryTags || []);
           setServings(String(existing.servings));
           setServingsUnit(existing.servingsUnit || 'personas');
           setPrepMinutes(existing.prepMinutes ? String(existing.prepMinutes) : '');
           setCookMinutes(existing.cookMinutes ? String(existing.cookMinutes) : '');
           setDifficulty(existing.difficulty);
-          setStatus(existing.status);
-          setIsFeatured(existing.isFeatured);
+          setStatus(isEditing ? existing.status : 'published');
+          setIsFeatured(isEditing ? existing.isFeatured : false);
           setTips(existing.tips || '');
           setSourceName(existing.sourceName || '');
           setSourceUrl(existing.sourceUrl || '');
@@ -118,7 +143,8 @@ export function RecipeEditorPage() {
               existing.ingredients.map((ing) => ({
                 key: makeKey(),
                 groupName: ing.groupName || '',
-                quantity: ing.quantity !== null && ing.quantity !== undefined ? String(ing.quantity) : '',
+                quantity:
+                  ing.quantity !== null && ing.quantity !== undefined ? String(ing.quantity) : '',
                 unit: ing.unit || '',
                 name: ing.name,
                 notes: ing.notes || '',
@@ -135,6 +161,7 @@ export function RecipeEditorPage() {
                 timerMinutes: st.timerMinutes ? String(st.timerMinutes) : '',
                 robotTemp: st.robotTemp || '',
                 robotSpeed: st.robotSpeed || '',
+                imageUrl: st.imageUrl || null,
               }))
             );
           }
@@ -145,7 +172,62 @@ export function RecipeEditorPage() {
         setLoadingInitial(false);
       }
     })();
-  }, [id, isEditing]);
+  }, [id, isEditing, duplicateFromSlug]);
+
+  async function handleImportFromUrl() {
+    if (!importUrlInput.trim()) return;
+    setError('');
+    setImportSuccess('');
+    setImportingUrl(true);
+    try {
+      const imported = await api.importRecipeUrl(importUrlInput.trim());
+      setTitle(imported.title);
+      if (imported.summary) setSummary(imported.summary);
+      setServings(String(imported.servings || 4));
+      setServingsUnit(imported.servingsUnit || 'personas');
+      if (imported.prepMinutes) setPrepMinutes(String(imported.prepMinutes));
+      if (imported.cookMinutes) setCookMinutes(String(imported.cookMinutes));
+      if (imported.sourceName) setSourceName(imported.sourceName);
+      setSourceUrl(imported.sourceUrl);
+
+      if (imported.ingredients.length > 0) {
+        setIngredients(
+          imported.ingredients.map((ing) => ({
+            key: makeKey(),
+            groupName: ing.groupName || '',
+            quantity:
+              ing.quantity !== null && ing.quantity !== undefined ? String(ing.quantity) : '',
+            unit: ing.unit || '',
+            name: ing.name,
+            notes: ing.notes || '',
+          }))
+        );
+      }
+
+      if (imported.steps.length > 0) {
+        setSteps(
+          imported.steps.map((st) => ({
+            key: makeKey(),
+            title: st.title || '',
+            instruction: st.instruction,
+            timerMinutes: st.timerMinutes ? String(st.timerMinutes) : '',
+            robotTemp: st.robotTemp || '',
+            robotSpeed: st.robotSpeed || '',
+            imageUrl: null,
+          }))
+        );
+      }
+
+      setImportSuccess(
+        'Datos importados desde el enlace. Revisa las categorías y dale tu toque antes de publicar.'
+      );
+      setImportUrlInput('');
+    } catch (err: any) {
+      setError(err.message || 'No se pudo importar la receta desde esa URL');
+    } finally {
+      setImportingUrl(false);
+    }
+  }
 
   function toggleCategory(cat: CategoryDTO) {
     setSelectedCategoryIds((prev) => {
@@ -156,6 +238,12 @@ export function RecipeEditorPage() {
       }
       return next;
     });
+  }
+
+  function toggleDietaryTag(tag: string) {
+    setDietaryTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
   }
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -171,6 +259,24 @@ export function RecipeEditorPage() {
       setError(err.message || 'No se pudo subir la imagen');
     } finally {
       setUploadingImage(false);
+      e.target.value = '';
+    }
+  }
+
+  async function handleStepPhotoSelect(index: number, e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingStepIdx(index);
+    setError('');
+    try {
+      const uploaded = await api.uploadImage(file);
+      setSteps((prev) =>
+        prev.map((st, idx) => (idx === index ? { ...st, imageUrl: uploaded.imageUrl } : st))
+      );
+    } catch (err: any) {
+      setError(err.message || 'No se pudo subir la foto del paso');
+    } finally {
+      setUploadingStepIdx(null);
       e.target.value = '';
     }
   }
@@ -195,7 +301,7 @@ export function RecipeEditorPage() {
     setIngredients((prev) => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== index)));
   }
 
-  function updateStep(index: number, field: keyof StepDraft, value: string) {
+  function updateStep(index: number, field: keyof StepDraft, value: string | null) {
     setSteps((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item))
     );
@@ -204,7 +310,15 @@ export function RecipeEditorPage() {
   function addStep() {
     setSteps((prev) => [
       ...prev,
-      { key: makeKey(), title: '', instruction: '', timerMinutes: '', robotTemp: '', robotSpeed: '' },
+      {
+        key: makeKey(),
+        title: '',
+        instruction: '',
+        timerMinutes: '',
+        robotTemp: '',
+        robotSpeed: '',
+        imageUrl: null,
+      },
     ]);
   }
 
@@ -261,7 +375,7 @@ export function RecipeEditorPage() {
               : null,
           robotTemp: s.robotTemp.trim() || null,
           robotSpeed: s.robotSpeed.trim() || null,
-          imageUrl: null,
+          imageUrl: s.imageUrl || null,
         };
       });
 
@@ -288,6 +402,7 @@ export function RecipeEditorPage() {
       difficulty,
       status: finalStatus,
       isFeatured,
+      dietaryTags,
       tips: tips.trim() || null,
       sourceName: sourceName.trim() || null,
       sourceUrl: sourceUrl.trim() || null,
@@ -325,7 +440,7 @@ export function RecipeEditorPage() {
     <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 md:pt-8">
       <div className="flex items-center justify-between gap-3 mb-6">
         <Link
-          to={isEditing ? -1 as any : '/'}
+          to={isEditing ? (-1 as any) : '/'}
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--accent-terracotta)]"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -334,8 +449,50 @@ export function RecipeEditorPage() {
       </div>
 
       <h1 className="font-serif-display text-3xl sm:text-4xl font-bold mb-6">
-        {isEditing ? 'Editar receta' : 'Publicar nueva receta'}
+        {isEditing
+          ? 'Editar receta'
+          : duplicateFromSlug
+            ? 'Crear nueva versión de receta'
+            : 'Publicar nueva receta'}
       </h1>
+
+      {/* Quick URL Importer */}
+      {!isEditing && (
+        <div className="mb-7 p-4 sm:p-5 rounded-3xl bg-[var(--accent-sage-soft)]/60 border border-[var(--accent-sage)]/25">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-sage)] mb-2">
+            <DownloadCloud className="w-4 h-4" />
+            Importador rápido desde web de cocina (cita la fuente automáticamente)
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="url"
+              value={importUrlInput}
+              onChange={(e) => setImportUrlInput(e.target.value)}
+              placeholder="Pega aquí el enlace (https://...) de una receta que hayas visto en internet"
+              className="flex-1 px-4 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-sm"
+            />
+            <button
+              type="button"
+              disabled={importingUrl || !importUrlInput.trim()}
+              onClick={handleImportFromUrl}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-[var(--accent-sage)] text-white hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              {importingUrl ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <DownloadCloud className="w-4 h-4" />
+              )}
+              <span>Importar datos</span>
+            </button>
+          </div>
+          {importSuccess && (
+            <p className="text-xs font-semibold text-[var(--accent-sage)] mt-2 flex items-center gap-1.5">
+              <Check className="w-3.5 h-3.5" />
+              {importSuccess}
+            </p>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="mb-6 p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-sm font-medium">
@@ -378,7 +535,7 @@ export function RecipeEditorPage() {
           {/* Photo uploader */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5">
-              Fotografía del plato (se optimiza automáticamente a WebP)
+              Fotografía principal (elimina GPS/EXIF y convierte a WebP automáticamente)
             </label>
             {coverImageUrl ? (
               <div className="relative rounded-2xl overflow-hidden border border-[var(--border-warm)] max-h-72 bg-[var(--bg-subtle)]">
@@ -429,13 +586,13 @@ export function RecipeEditorPage() {
           </div>
         </section>
 
-        {/* 2. Categorías, Comensales y Tiempos */}
+        {/* 2. Categorías, Etiquetas rápidas, Comensales y Tiempos */}
         <section className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-warm)] p-5 sm:p-7 space-y-6 shadow-xs">
           <h2 className="font-serif-display text-xl font-bold">
-            2. Categorías, comensales y tiempos
+            2. Categorías, etiquetas, comensales y tiempos
           </h2>
 
-          {/* Método: Hecho a mano, Robot de cocina... */}
+          {/* Método */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
               Método de elaboración
@@ -484,6 +641,33 @@ export function RecipeEditorPage() {
                   >
                     <CategoryIcon name={cat.icon} className="w-3.5 h-3.5" />
                     <span>{cat.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Etiquetas rápidas */}
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
+              Etiquetas rápidas (opcionales)
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {DIETARY_TAG_OPTIONS.map((tagKey) => {
+                const selected = dietaryTags.includes(tagKey);
+                return (
+                  <button
+                    key={tagKey}
+                    type="button"
+                    onClick={() => toggleDietaryTag(tagKey)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      selected
+                        ? 'bg-[var(--text-primary)] text-[var(--bg-surface)] border-transparent'
+                        : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] border-[var(--border-warm)] hover:bg-[var(--bg-subtle)]'
+                    }`}
+                  >
+                    <Tag className="w-3 h-3" />
+                    <span>{DIETARY_TAG_LABELS[tagKey]}</span>
                   </button>
                 );
               })}
@@ -569,14 +753,12 @@ export function RecipeEditorPage() {
 
         {/* 3. Ingredientes */}
         <section className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-warm)] p-5 sm:p-7 space-y-4 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-serif-display text-xl font-bold">3. Ingredientes</h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Si pones cantidad numérica, los visitantes podrán recalcular automáticamente para más
-                o menos personas.
-              </p>
-            </div>
+          <div>
+            <h2 className="font-serif-display text-xl font-bold">3. Ingredientes</h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Si pones cantidad numérica, los visitantes podrán recalcular automáticamente para más
+              o menos personas y agruparlos en la lista de la compra.
+            </p>
           </div>
 
           <datalist id="unidades-cocina">
@@ -660,7 +842,7 @@ export function RecipeEditorPage() {
           </button>
         </section>
 
-        {/* 4. Pasos de elaboración */}
+        {/* 4. Pasos de elaboración (con foto opcional por paso) */}
         <section className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-warm)] p-5 sm:p-7 space-y-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-serif-display text-xl font-bold">4. Elaboración paso a paso</h2>
@@ -696,7 +878,7 @@ export function RecipeEditorPage() {
                       value={st.title}
                       onChange={(e) => updateStep(idx, 'title', e.target.value)}
                       placeholder="Título corto opcional (ej. Preparar el sofrito)"
-                      className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-sm font-semibold w-56 sm:w-80"
+                      className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-sm font-semibold w-52 sm:w-80"
                     />
                   </div>
 
@@ -739,39 +921,70 @@ export function RecipeEditorPage() {
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-terracotta)]"
                 />
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div>
-                    <input
-                      type="number"
-                      min={1}
-                      max={1440}
-                      value={st.timerMinutes}
-                      onChange={(e) => updateStep(idx, 'timerMinutes', e.target.value)}
-                      placeholder="⏱ Temporizador opc. (min)"
-                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-xs"
+                {st.imageUrl && (
+                  <div className="relative inline-block rounded-xl overflow-hidden border border-[var(--border-warm)]">
+                    <img
+                      src={st.imageUrl}
+                      alt={`Paso ${idx + 1}`}
+                      className="h-28 w-44 object-cover"
                     />
+                    <button
+                      type="button"
+                      onClick={() => updateStep(idx, 'imageUrl', null)}
+                      className="absolute top-1.5 right-1.5 p-1 rounded-lg bg-black/70 text-white hover:bg-black cursor-pointer"
+                      title="Quitar foto del paso"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={st.timerMinutes}
+                    onChange={(e) => updateStep(idx, 'timerMinutes', e.target.value)}
+                    placeholder="⏱ Temporizador opc. (min)"
+                    className="w-48 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-xs"
+                  />
+
                   {showRobotFields && (
                     <>
-                      <div>
-                        <input
-                          type="text"
-                          value={st.robotTemp}
-                          onChange={(e) => updateStep(idx, 'robotTemp', e.target.value)}
-                          placeholder="🌡 Temp. robot (ej. 120 °C / Varoma)"
-                          className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-xs"
-                        />
-                      </div>
-                      <div>
-                        <input
-                          type="text"
-                          value={st.robotSpeed}
-                          onChange={(e) => updateStep(idx, 'robotSpeed', e.target.value)}
-                          placeholder="⚙️ Vel. robot (ej. Vel. cuchara)"
-                          className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-xs"
-                        />
-                      </div>
+                      <input
+                        type="text"
+                        value={st.robotTemp}
+                        onChange={(e) => updateStep(idx, 'robotTemp', e.target.value)}
+                        placeholder="🌡 Temp. robot (120 °C / Varoma)"
+                        className="w-48 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={st.robotSpeed}
+                        onChange={(e) => updateStep(idx, 'robotSpeed', e.target.value)}
+                        placeholder="⚙️ Vel. robot (Vel. cuchara)"
+                        className="w-48 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-xs"
+                      />
                     </>
+                  )}
+
+                  {!st.imageUrl && (
+                    <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] hover:border-[var(--accent-terracotta)] text-xs font-semibold cursor-pointer">
+                      {uploadingStepIdx === idx ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-terracotta)]" />
+                      ) : (
+                        <ImagePlus className="w-3.5 h-3.5 text-[var(--accent-sage)]" />
+                      )}
+                      <span>Foto del paso</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingStepIdx !== null}
+                        onChange={(e) => handleStepPhotoSelect(idx, e)}
+                        className="hidden"
+                      />
+                    </label>
                   )}
                 </div>
               </div>

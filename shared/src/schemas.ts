@@ -12,6 +12,28 @@ export type RecipeDifficulty = z.infer<typeof recipeDifficultySchema>;
 export const recipeStatusSchema = z.enum(['draft', 'published']);
 export type RecipeStatus = z.infer<typeof recipeStatusSchema>;
 
+export const DIETARY_TAG_OPTIONS = [
+  'tupper',
+  'congelable',
+  'sin-gluten',
+  'sin-lactosa',
+  'vegetariano',
+  'vegano',
+  'ligero',
+  'ninos',
+] as const;
+
+export const DIETARY_TAG_LABELS: Record<string, string> = {
+  tupper: 'Tupper / Batch cooking',
+  congelable: 'Se puede congelar',
+  'sin-gluten': 'Sin gluten',
+  'sin-lactosa': 'Sin lactosa',
+  vegetariano: 'Vegetariano',
+  vegano: 'Vegano',
+  ligero: 'Ligero / Saludable',
+  ninos: 'Ideal niños',
+};
+
 // ========================
 // Auth & User Schemas
 // ========================
@@ -28,7 +50,11 @@ export const setupAdminSchema = z.object({
   password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres').max(128),
 });
 
-export const registerSchema = setupAdminSchema;
+export const registerSchema = setupAdminSchema.extend({
+  // Anti-spam honeypot (must remain empty) & client form render timestamp
+  website: z.string().max(200).optional(),
+  formLoadedAt: z.number().int().optional(),
+});
 
 export const loginSchema = z.object({
   identifier: z.string().trim().min(2, 'Introduce tu email o usuario'),
@@ -36,7 +62,7 @@ export const loginSchema = z.object({
 });
 
 export const refreshSchema = z.object({
-  refreshToken: z.string().min(10),
+  refreshToken: z.string().min(10).optional(),
 });
 
 export const updateProfileSchema = z.object({
@@ -69,11 +95,13 @@ export const adminUpdateUserSchema = z.object({
   role: userRoleSchema.optional(),
   isActive: z.boolean().optional(),
   isApproved: z.boolean().optional(),
+  unlockAccount: z.boolean().optional(),
   password: z.string().min(8).max(128).optional(),
 });
 
 export const adminSettingsSchema = z.object({
   allowPublicRegistration: z.boolean().optional(),
+  allowSearchIndexing: z.boolean().optional(),
   siteTitle: z.string().trim().min(2).max(80).optional(),
   siteSubtitle: z.string().trim().max(160).optional(),
 });
@@ -93,8 +121,17 @@ export const categoryInputSchema = z.object({
 export const categoryUpdateSchema = categoryInputSchema.partial();
 
 // ========================
-// Recipe Schemas
+// Recipe & URL Import Schemas
 // ========================
+
+export const importRecipeUrlSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .url('Introduce una URL válida (https://...)')
+    .max(500)
+    .refine((val) => /^https?:\/\/.+/i.test(val), 'La URL debe usar http:// o https://'),
+});
 
 export const recipeIngredientInputSchema = z.object({
   groupName: z.string().trim().max(80).optional().nullable(),
@@ -139,6 +176,7 @@ export const recipeInputSchema = z.object({
   difficulty: recipeDifficultySchema.default('easy'),
   status: recipeStatusSchema.default('published'),
   isFeatured: z.boolean().default(false),
+  dietaryTags: z.array(z.string().trim().max(40)).max(12).default([]),
   tips: z.string().trim().max(4000).optional().nullable(),
   sourceName: z.string().trim().max(140).optional().nullable(),
   sourceUrl: optionalUrlSchema,
@@ -158,6 +196,7 @@ export type AdminUpdateUserInput = z.infer<typeof adminUpdateUserSchema>;
 export type AdminSettingsInput = z.infer<typeof adminSettingsSchema>;
 export type CategoryInput = z.infer<typeof categoryInputSchema>;
 export type CategoryUpdateInput = z.infer<typeof categoryUpdateSchema>;
+export type ImportRecipeUrlInput = z.infer<typeof importRecipeUrlSchema>;
 export type RecipeIngredientInput = z.infer<typeof recipeIngredientInputSchema>;
 export type RecipeStepInput = z.infer<typeof recipeStepInputSchema>;
 export type RecipeInput = z.infer<typeof recipeInputSchema>;

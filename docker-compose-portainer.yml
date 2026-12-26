@@ -3,6 +3,9 @@ services:
     image: postgres:16-alpine
     container_name: recetario_db
     restart: always
+    mem_limit: 384m
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres_pass}
@@ -18,10 +21,45 @@ services:
       retries: 5
       start_period: 10s
 
+  db_backup:
+    image: postgres:16-alpine
+    container_name: recetario_db_backup
+    restart: always
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PGHOST: db
+      PGUSER: ${DB_USER:-postgres}
+      PGPASSWORD: ${DB_PASSWORD:-postgres_pass}
+      PGDATABASE: ${DB_NAME:-recetario}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - backups_data:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - recetario_network
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /backups
+        while true; do
+          STAMP=$$(date +%Y%m%d_%H%M%S)
+          pg_dump --no-owner --no-privileges | gzip > "/backups/recetario_$${STAMP}.sql.gz" && \
+            find /backups -name "recetario_*.sql.gz" -mtime +$${BACKUP_KEEP_DAYS:-14} -delete
+          sleep 86400
+        done
+
   backend:
     image: traskiloner/recetario-backend:latest
     container_name: recetario_backend
     restart: always
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
     environment:
       - NODE_ENV=production
       - PORT=5001
@@ -52,6 +90,9 @@ services:
     image: traskiloner/recetario-frontend:latest
     container_name: recetario_frontend
     restart: always
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${HOST_PORT:-4081}:80"
     depends_on:
@@ -69,6 +110,7 @@ services:
 volumes:
   postgres_data:
   uploads_data:
+  backups_data:
 
 networks:
   recetario_network:

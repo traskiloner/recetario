@@ -28,21 +28,38 @@ enum RecipeStatus {
 }
 
 model User {
-  id             Int            @id @default(autoincrement())
-  username       String         @unique @db.VarChar(50)
-  display_name   String         @db.VarChar(100)
-  email          String         @unique @db.VarChar(120)
-  password_hash  String         @db.VarChar(255)
-  role           Role           @default(author)
-  is_active      Boolean        @default(true)
-  is_approved    Boolean        @default(false)
-  token_version  Int            @default(0)
-  last_login_at  DateTime?      @db.Timestamp()
-  created_at     DateTime       @default(now()) @db.Timestamp()
-  recipes        Recipe[]
-  refresh_tokens RefreshToken[]
+  id                    Int            @id @default(autoincrement())
+  username              String         @unique @db.VarChar(50)
+  display_name          String         @db.VarChar(100)
+  email                 String         @unique @db.VarChar(120)
+  password_hash         String         @db.VarChar(255)
+  role                  Role           @default(author)
+  is_active             Boolean        @default(true)
+  is_approved           Boolean        @default(false)
+  failed_login_attempts Int            @default(0)
+  locked_until          DateTime?      @db.Timestamp()
+  token_version         Int            @default(0)
+  last_login_at         DateTime?      @db.Timestamp()
+  created_at            DateTime       @default(now()) @db.Timestamp()
+  recipes               Recipe[]
+  refresh_tokens        RefreshToken[]
 
   @@map("users")
+}
+
+model AuditLog {
+  id             Int      @id @default(autoincrement())
+  action         String   @db.VarChar(80)
+  actor_id       Int?
+  actor_username String?  @db.VarChar(60)
+  target         String?  @db.VarChar(160)
+  ip_address     String?  @db.VarChar(64)
+  details        String?  @db.Text
+  created_at     DateTime @default(now()) @db.Timestamp()
+
+  @@index([created_at])
+  @@index([action])
+  @@map("audit_logs")
 }
 
 model RefreshToken {
@@ -95,6 +112,7 @@ model Recipe {
   difficulty      RecipeDifficulty   @default(easy)
   status          RecipeStatus       @default(published)
   is_featured     Boolean            @default(false)
+  dietary_tags    String[]           @default([])
   tips            String?            @db.Text
   source_name     String?            @db.VarChar(150)
   source_url      String?            @db.VarChar(500)
@@ -107,6 +125,7 @@ model Recipe {
   steps           RecipeStep[]
 
   @@index([status, created_at])
+  @@index([status, total_minutes])
   @@index([author_id])
   @@map("recipes")
 }

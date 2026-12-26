@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { TimerProvider } from './context/TimerContext';
+import { ShoppingListProvider } from './context/ShoppingListContext';
 import { Layout } from './components/Layout';
 import { HomePage } from './pages/HomePage';
 import { RecipeDetailPage } from './pages/RecipeDetailPage';
@@ -12,6 +13,8 @@ import { LoginPage } from './pages/LoginPage';
 import { SetupAdminPage } from './pages/SetupAdminPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminPage } from './pages/AdminPage';
+import { ShoppingListPage } from './pages/ShoppingListPage';
+import { CookbookPrintPage } from './pages/CookbookPrintPage';
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -34,7 +37,7 @@ function AppRoutes() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)] text-sm font-medium">
-        Cargando Recetario...
+        Cargando recetario...
       </div>
     );
   }
@@ -48,6 +51,8 @@ function AppRoutes() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/receta/:slug" element={<RecipeDetailPage />} />
+        <Route path="/lista-compra" element={<ShoppingListPage />} />
+        <Route path="/libro" element={<CookbookPrintPage />} />
         <Route path="/setup" element={<SetupAdminPage />} />
         <Route path="/login" element={<LoginPage />} />
 
@@ -101,11 +106,13 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <TimerProvider>
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
-        </TimerProvider>
+        <ShoppingListProvider>
+          <TimerProvider>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </TimerProvider>
+        </ShoppingListProvider>
       </AuthProvider>
     </ThemeProvider>
   );

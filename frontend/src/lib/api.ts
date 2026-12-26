@@ -1,9 +1,11 @@
 import type {
   AdminStatsDTO,
+  AuditLogDTO,
   AuthResponseDTO,
   CategoryDTO,
   CategoryInput,
   CategoryUpdateInput,
+  ImportedRecipeDraftDTO,
   PaginatedRecipesDTO,
   RecipeDetailDTO,
   RecipeInput,
@@ -13,47 +15,45 @@ import type {
   UserDTO,
 } from '@recetario/shared';
 
-const ACCESS_TOKEN_KEY = 'recetario_access_token';
-const REFRESH_TOKEN_KEY = 'recetario_refresh_token';
+// Access token lives strictly in JS memory (never written to localStorage).
+// Persistent session relies on the server-set HttpOnly; SameSite=Strict refresh cookie.
+let inMemoryAccessToken: string | null = null;
 
-export function getStoredTokens() {
-  return {
-    accessToken: localStorage.getItem(ACCESS_TOKEN_KEY),
-    refreshToken: localStorage.getItem(REFRESH_TOKEN_KEY),
-  };
+// Clean up any legacy v1 localStorage tokens if present
+try {
+  localStorage.removeItem('recetario_access_token');
+  localStorage.removeItem('recetario_refresh_token');
+} catch {
+  // ignore storage errors
 }
 
-export function setStoredTokens(accessToken: string, refreshToken: string) {
-  localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
-  localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+export function setAccessToken(token: string | null) {
+  inMemoryAccessToken = token;
 }
 
-export function clearStoredTokens() {
-  localStorage.removeItem(ACCESS_TOKEN_KEY);
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
+export function getAccessToken(): string | null {
+  return inMemoryAccessToken;
 }
 
-let refreshPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<AuthResponseDTO | null> | null = null;
 
-async function tryRefreshAccessToken(): Promise<string | null> {
-  const { refreshToken } = getStoredTokens();
-  if (!refreshToken) return null;
-
+export async function refreshSessionFromCookie(): Promise<AuthResponseDTO | null> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       try {
         const res = await fetch('/api/auth/refresh', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshToken }),
+          body: JSON.stringify({}),
         });
         if (!res.ok) {
-          clearStoredTokens();
+          inMemoryAccessToken = null;
           return null;
         }
         const data = (await res.json()) as AuthResponseDTO;
-        setStoredTokens(data.accessToken, data.refreshToken);
-        return data.accessToken;
+        inMemoryAccessToken = data.accessToken;
+        return data;
       } catch {
         return null;
       } finally {
@@ -70,25 +70,30 @@ export async function apiFetch<T>(
   options: RequestInit = {},
   retryOn401 = true
 ): Promise<T> {
-  const { accessToken } = getStoredTokens();
   const headers = new Headers(options.headers || {});
 
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
-  if (accessToken) {
-    headers.set('Authorization', `Bearer ${accessToken}`);
+  if (inMemoryAccessToken) {
+    headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
   }
 
   const res = await fetch(path, {
     ...options,
+    credentials: 'include',
     headers,
   });
 
-  if (res.status === 401 && retryOn401 && !path.includes('/api/auth/login')) {
-    const newAccess = await tryRefreshAccessToken();
-    if (newAccess) {
+  if (
+    res.status === 401 &&
+    retryOn401 &&
+    !path.includes('/api/auth/login') &&
+    !path.includes('/api/auth/refresh')
+  ) {
+    const refreshed = await refreshSessionFromCookie();
+    if (refreshed?.accessToken) {
       return apiFetch<T>(path, options, false);
     }
   }
@@ -108,59 +113,84 @@ export async function apiFetch<T>(
 }
 
 export const api = {
-  getSystemStatus: () => apiFetch<SystemStatusDTO>('/api/system/status'),
+  getSystemStatus: () => apiFetch<SystemStatusDTO>('/api/system/status', {}, false),
 
-  setupAdmin: (payload: {
+  setupAdmin: async (payload: {
     username: string;
     displayName: string;
     email: string;
     password: string;
     seedDemoRecipes?: boolean;
-  }) =>
-    apiFetch<AuthResponseDTO>('/api/system/setup-admin', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  }) => {
+    const data = await apiFetch<AuthResponseDTO>(
+      '/api/system/setup-admin',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      false
+    );
+    setAccessToken(data.accessToken);
+    return data;
+  },
 
-  login: (identifier: string, password: string) =>
-    apiFetch<AuthResponseDTO>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ identifier, password }),
-    }),
+  login: async (identifier: string, password: string) => {
+    const data = await apiFetch<AuthResponseDTO>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ identifier, password }),
+      },
+      false
+    );
+    setAccessToken(data.accessToken);
+    return data;
+  },
 
   register: (payload: {
     username: string;
     displayName: string;
     email: string;
     password: string;
+    website?: string;
+    formLoadedAt?: number;
   }) =>
-    apiFetch<RegisterResponseDTO>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    apiFetch<RegisterResponseDTO>(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      false
+    ),
 
   logout: async () => {
-    const { refreshToken } = getStoredTokens();
     await fetch('/api/auth/logout', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
+      body: JSON.stringify({}),
     }).catch(() => undefined);
-    clearStoredTokens();
+    setAccessToken(null);
   },
 
   getMe: () => apiFetch<UserDTO>('/api/auth/me'),
 
-  updateProfile: (payload: {
+  updateProfile: async (payload: {
     displayName?: string;
     email?: string;
     currentPassword?: string;
     newPassword?: string;
-  }) =>
-    apiFetch<{ user: UserDTO; accessToken?: string; refreshToken?: string }>('/api/auth/profile', {
+  }) => {
+    const data = await apiFetch<{ user: UserDTO; accessToken?: string }>('/api/auth/profile', {
       method: 'PUT',
       body: JSON.stringify(payload),
-    }),
+    });
+    if (data.accessToken) {
+      setAccessToken(data.accessToken);
+    }
+    return data;
+  },
 
   getCategories: (includeAll = false) =>
     apiFetch<CategoryDTO[]>(`/api/categories${includeAll ? '?includeAll=true' : ''}`),
@@ -178,6 +208,12 @@ export const api = {
 
   getRecipe: (slugOrId: string | number) =>
     apiFetch<RecipeDetailDTO>(`/api/recipes/${encodeURIComponent(String(slugOrId))}`),
+
+  importRecipeUrl: (url: string) =>
+    apiFetch<ImportedRecipeDraftDTO>('/api/recipes/import-url', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
 
   createRecipe: (payload: RecipeInput) =>
     apiFetch<RecipeDetailDTO>('/api/recipes', {
@@ -210,6 +246,7 @@ export const api = {
 
   updateAdminSettings: (payload: {
     allowPublicRegistration?: boolean;
+    allowSearchIndexing?: boolean;
     siteTitle?: string;
     siteSubtitle?: string;
   }) =>
@@ -217,6 +254,34 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+
+  listAuditLogs: () => apiFetch<AuditLogDTO[]>('/api/admin/audit-logs'),
+
+  downloadBackupZip: async () => {
+    let token = getAccessToken();
+    if (!token) {
+      const refreshed = await refreshSessionFromCookie();
+      token = refreshed?.accessToken || null;
+    }
+    const res = await fetch('/api/admin/backup/export', {
+      method: 'GET',
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error('No se pudo generar el archivo de copia de seguridad');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `recetario-backup-${stamp}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 
   listUsers: () => apiFetch<UserDTO[]>('/api/admin/users'),
 
@@ -240,6 +305,7 @@ export const api = {
       role?: 'admin' | 'author';
       isActive?: boolean;
       isApproved?: boolean;
+      unlockAccount?: boolean;
       password?: string;
     }
   ) =>

@@ -1,4 +1,5 @@
 import type {
+  AuditLogDTO,
   CategoryDTO,
   RecipeDetailDTO,
   RecipeSummaryDTO,
@@ -6,6 +7,9 @@ import type {
 } from '@recetario/shared';
 
 export function mapUserToDTO(user: any, recipeCount?: number): UserDTO {
+  const lockedUntilDate = user.locked_until ? new Date(user.locked_until) : null;
+  const isLocked = Boolean(lockedUntilDate && lockedUntilDate.getTime() > Date.now());
+
   return {
     id: user.id,
     username: user.username,
@@ -14,13 +18,30 @@ export function mapUserToDTO(user: any, recipeCount?: number): UserDTO {
     role: user.role,
     isActive: user.is_active,
     isApproved: user.is_approved !== false,
-    createdAt: user.created_at instanceof Date ? user.created_at.toISOString() : String(user.created_at),
+    isLocked,
+    lockedUntil: isLocked && lockedUntilDate ? lockedUntilDate.toISOString() : null,
+    createdAt:
+      user.created_at instanceof Date ? user.created_at.toISOString() : String(user.created_at),
     lastLoginAt: user.last_login_at
       ? user.last_login_at instanceof Date
         ? user.last_login_at.toISOString()
         : String(user.last_login_at)
       : null,
     ...(recipeCount !== undefined ? { recipeCount } : {}),
+  };
+}
+
+export function mapAuditLogToDTO(entry: any): AuditLogDTO {
+  return {
+    id: entry.id,
+    action: entry.action,
+    actorId: entry.actor_id ?? null,
+    actorUsername: entry.actor_username ?? null,
+    target: entry.target ?? null,
+    ipAddress: entry.ip_address ?? null,
+    details: entry.details ?? null,
+    createdAt:
+      entry.created_at instanceof Date ? entry.created_at.toISOString() : String(entry.created_at),
   };
 }
 
@@ -60,6 +81,7 @@ export function mapRecipeSummaryToDTO(recipe: any): RecipeSummaryDTO {
     difficulty: recipe.difficulty,
     status: recipe.status,
     isFeatured: Boolean(recipe.is_featured),
+    dietaryTags: Array.isArray(recipe.dietary_tags) ? recipe.dietary_tags : [],
     hasTips: Boolean(recipe.tips && recipe.tips.trim().length > 0),
     sourceName: recipe.source_name ?? null,
     sourceUrl: recipe.source_url ?? null,
@@ -76,7 +98,7 @@ export function mapRecipeSummaryToDTO(recipe: any): RecipeSummaryDTO {
   };
 }
 
-export function mapRecipeDetailToDTO(recipe: any): RecipeDetailDTO {
+export function mapRecipeDetailToDTO(recipe: any, relatedRecipes?: any[]): RecipeDetailDTO {
   return {
     ...mapRecipeSummaryToDTO(recipe),
     tips: recipe.tips ?? null,
@@ -105,5 +127,6 @@ export function mapRecipeDetailToDTO(recipe: any): RecipeDetailDTO {
         robotSpeed: st.robot_speed ?? null,
         imageUrl: st.image_url ?? null,
       })),
+    ...(relatedRecipes ? { relatedRecipes: relatedRecipes.map(mapRecipeSummaryToDTO) } : {}),
   };
 }

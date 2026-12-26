@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, Loader2, LogOut, Save, ShieldCheck, User } from 'lucide-react';
-import { api, setStoredTokens } from '../lib/api';
+import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 export function ProfilePage() {
@@ -25,14 +25,11 @@ export function ProfilePage() {
     setMessage('');
     setSaving(true);
     try {
-      const res = await api.updateProfile({
+      await api.updateProfile({
         displayName,
         email,
         ...(newPassword ? { currentPassword, newPassword } : {}),
       });
-      if (res.accessToken && res.refreshToken) {
-        setStoredTokens(res.accessToken, res.refreshToken);
-      }
       await refreshUser();
       setCurrentPassword('');
       setNewPassword('');

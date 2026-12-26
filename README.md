@@ -1,67 +1,35 @@
-# Recetario — Cocina a Mano & Robot (`recetario.traskiloner.com`)
+# recetario. — Traskiloner Kitchen (`recetario.traskiloner.com`)
 
-Recetario gastronómico online diseñado para funcionar con máxima fluidez en **Raspberry Pi 5 (ARM64)** orquestado mediante **Portainer**, siguiendo la misma arquitectura monorepo probada en [`traskiloner/autotrack`](https://github.com/traskiloner/autotrack).
+Recetario gastronómico online diseñado para funcionar con máxima fluidez y seguridad en **Raspberry Pi 5 (ARM64)** orquestado mediante **Portainer**, siguiendo la arquitectura monorepo probada en [`traskiloner/autotrack`](https://github.com/traskiloner/autotrack).
 
 ---
 
 ## 1. Características Principales
 
-- **Catálogo Público Rápido (PC y Móvil + PWA)**: Exploración libre sin login, buscador instantáneo (por título, ingrediente, truco o fuente) y combinación de filtros por **Método de elaboración** (*Hecho a mano*, *Robot de cocina*, *Horno*, *Freidora de aire*, *Olla exprés*...) y **Tipo de plato** (*Entrantes*, *Principales*, *Postres*, *Masas*...).
-- **Calculadora Interactiva de Raciones**: Indica para cuántas personas aproximadas da cada receta y permite a cualquier visitante subir o bajar comensales recalculando las cantidades automáticamente.
-- **Tiempos y Parámetros para Robot de Cocina**: Tiempos desglosados de preparación, cocción/reposo y total, además de etiquetas opcionales de temperatura (`120 °C`, `Varoma`) y velocidad (`Giro inverso · Vel. cuchara`) en cada paso.
-- **Sección de "Trucos" y Cita de "Fuente"**: Bloque destacado para trucos de chef y tarjeta de atribución de fuente con enlace externo opcional (detectando YouTube, Instagram, TikTok o web).
-- **Modo Cocina Manos Libres (Móvil)**: Mantiene la pantalla encendida mediante `Screen Wake Lock API`, amplía la tipografía de los pasos, permite tachar ingredientes/pasos e incluye un **temporizador flotante con aviso sonoro**.
-- **Optimización Automática de Fotos a WebP**: Las fotos subidas desde móvil o PC se reorientan y comprimen automáticamente a WebP + miniatura con `sharp`, ahorrando disco y ancho de banda en la Raspberry Pi 5.
-- **Login de Autores y Portal de Administrador**: Asistente de primer arranque para crear el superusuario inicial, creación de usuarios, interruptor para abrir/cerrar registro público y gestión completa de categorías.
-- **Previsualización enriquecida (OpenGraph)**: Al compartir un enlace de `recetario.traskiloner.com/receta/...` en WhatsApp o Telegram se muestra el título, foto, tiempos y raciones.
+- **Catálogo Público Rápido y Buscador sin Tildes (`unaccent`)**: Exploración sin login, buscador en español insensible a tildes (*"calabacin"* encuentra *"Calabacín"*) y filtros combinables por **Método** (*Hecho a mano*, *Robot de cocina*, *Horno*, *Freidora de aire*, *Olla exprés*), **Tipo de plato**, **Tiempo máximo** (*≤ 15 min*, *≤ 30 min*...) y **Etiquetas rápidas** (*Tupper*, *Congelable*, *Sin gluten*, *Vegetariano*...).
+- **Importador Automático desde URL**: Pega el enlace de cualquier web de cocina (`schema.org/Recipe`) en el editor para rellenar título, tiempos, comensales, ingredientes, pasos y citar automáticamente la **Fuente**.
+- **Calculadora Interactiva de Raciones y Lista de la Compra (WhatsApp)**: Ajusta comensales recalculando fracciones y cantidades en tiempo real, agrupa ingredientes de varias recetas en la **Lista de la compra** y envíala por WhatsApp en un toque.
+- **Modo Cocina Manos Libres + Temporizador + Fotos por Paso**: Bloqueo de apagado de pantalla (`WakeLock`), letra ampliada, checklist táctil, parámetros de robot de cocina (`120 °C`, `Vel. cuchara`), fotos opcionales en cada paso, sección destacada de **Trucos** y **Recetas relacionadas** + botón **Versionar receta**.
+- **PWA Offline + Libro PDF Completo**: Service Worker para consultar sin conexión las recetas visitadas recientemente y ruta `/libro` para imprimir o guardar en PDF todo el recetario maquetado con portada e índice.
+- **Backup Completo en `.zip` + Backups Diarios Automáticos**: Contenedor `recetario_db_backup` con rotación de 14 días de `pg_dump` comprimido y descarga bajo demanda de `.zip` (JSON + fotografías WebP) desde el panel de Administración.
+- **SEO Rico y Control de Rastreadores**: Datos estructurados JSON-LD `schema.org/Recipe`, `sitemap.xml` dinámico, tarjetas OpenGraph para WhatsApp/Telegram e interruptor en Administración para permitir indexación o bloquear buscadores y bots de IA (`GPTBot`, `CCBot`) en `robots.txt`.
 
 ---
 
-## 2. Estructura del Monorepo
+## 2. Arquitectura de Seguridad
 
-```text
-recetario/
-├── package.json                  # Workspaces de npm (shared, backend, frontend)
-├── docker-compose.yml            # Construcción y despliegue local completo
-├── docker-compose-portainer.yml  # Stack listo para Portainer (Raspberry Pi 5)
-├── Jenkinsfile                   # Pipeline CI/CD hacia Docker Hub
-├── shared/                       # Esquemas Zod, tipos TypeScript y escalador de raciones
-├── backend/                      # API Express + Prisma + PostgreSQL + Sharp (WebP)
-└── frontend/                     # SPA React 19 + Vite + Tailwind CSS v4 + Nginx Gateway
-```
+- **Sesiones en Cookie `HttpOnly; Secure; SameSite=Strict`**: El `refreshToken` nunca se expone a `localStorage` ni a JavaScript; el `accessToken` vive exclusivamente en memoria de React.
+- **Aprobación obligatoria del Administrador + Anti-Spam**: Las solicitudes de cuenta incluyen campo *Honeypot*, control de tiempo mínimo, límite estricto por IP y tope de cola pendiente.
+- **Bloqueo Anti-Fuerza Bruta y Auditoría**: Bloqueo temporal automático de cuenta tras 5 fallos consecutivos y pestaña de **Auditoría** en el panel Admin con registro de IPs reales (`CF-Connecting-IP` / `X-Real-IP`).
+- **CSP Estricta y Fuentes Autoalojadas**: Cero peticiones a servidores externos de Google Fonts; cabeceras `Content-Security-Policy` (`script-src 'self'`), `X-Frame-Options: DENY` y `nosniff` en Nginx.
+- **Subidas Seguras y Contenedores sin Privilegios**: Límite de 40 MP contra *image bombs* en `sharp`, borrado automático de metadatos GPS/EXIF al codificar a WebP, limpieza automática de fotos huérfanas, ejecución del backend como usuario `node` (`no-new-privileges:true`) y límites de RAM (`mem_limit`) para proteger la Raspberry Pi 5.
 
 ---
 
-## 3. Despliegue en Raspberry Pi 5 con Portainer
+## 3. Actualización en Portainer (Sin pérdida de datos)
 
-1. Publica las imágenes en Docker Hub (`traskiloner/recetario-backend:latest` y `traskiloner/recetario-frontend:latest`) mediante el `Jenkinsfile` (o ejecutando `docker compose build` en la propia RPi 5 / `docker buildx build --platform linux/arm64,linux/amd64`).
-2. En **Portainer -> Stacks -> Add stack**, pega el contenido de `docker-compose-portainer.yml`.
-3. Define las variables de entorno en Portainer:
-   - `DB_USER=postgres`
-   - `DB_PASSWORD=<tu_password_segura>`
-   - `DB_NAME=recetario`
-   - `HOST_PORT=4081` *(usa `4081` para convivir con `autotrack` en `4080`)*
-   - `SITE_URL=https://recetario.traskiloner.com`
-4. Apunta tu proxy inverso (Nginx Proxy Manager / Cloudflare Tunnel / Caddy) del dominio **`recetario.traskiloner.com`** hacia `http://<IP_RASPBERRY_PI>:4081`.
-5. Al entrar por primera vez a `https://recetario.traskiloner.com`, aparecerá automáticamente el asistente para crear tu cuenta de **Administrador** (con opción de cargar 2 recetas de muestra).
-
----
-
-## 4. Desarrollo Local
-
-```bash
-# 1. Levantar PostgreSQL en Docker
-docker compose up -d db
-
-# 2. Instalar dependencias y compilar tipos compartidos
-npm install
-npm run build:shared
-
-# 3. Generar cliente Prisma y arrancar backend + frontend
-npx prisma generate --schema=backend/prisma/schema.prisma
-npm run dev:backend
-# En otra terminal:
-npm run dev:frontend
-```
-
-La web estará disponible en `http://localhost:5173` conectada a la API en `http://localhost:5001`.
+1. Haz `git push` para que Jenkins publique las nuevas imágenes `:latest` en Docker Hub.
+2. En **Portainer → Stacks → `recetario` → Editor**:
+   - Actualiza el contenido con `docker-compose-portainer.yml` (que añade los límites de memoria, `no-new-privileges` y el contenedor `recetario_db_backup`).
+   - Activa **Re-pull image and redeploy** y pulsa **Update the stack**.
+3. Al arrancar, `recetario_backend` aplicará automáticamente la migración incremental `20261226230000_v2_features_and_security` conservando todos tus usuarios y recetas existentes.
