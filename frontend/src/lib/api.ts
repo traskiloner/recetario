@@ -215,6 +215,18 @@ export const api = {
       body: JSON.stringify({ url }),
     }),
 
+  importRecipeVideo: (file: File, sourceUrl?: string) => {
+    const form = new FormData();
+    form.append('video', file);
+    if (sourceUrl && sourceUrl.trim()) {
+      form.append('sourceUrl', sourceUrl.trim());
+    }
+    return apiFetch<ImportedRecipeDraftDTO>('/api/recipes/import-video', {
+      method: 'POST',
+      body: form,
+    });
+  },
+
   createRecipe: (payload: RecipeInput) =>
     apiFetch<RecipeDetailDTO>('/api/recipes', {
       method: 'POST',
@@ -249,6 +261,7 @@ export const api = {
     allowSearchIndexing?: boolean;
     siteTitle?: string;
     siteSubtitle?: string;
+    geminiApiKey?: string | null;
   }) =>
     apiFetch<AdminStatsDTO>('/api/admin/settings', {
       method: 'PUT',

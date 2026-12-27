@@ -9,6 +9,7 @@ import { config } from '../config';
 import { HttpError } from '../lib/http';
 import { mapAuditLogToDTO, mapRecipeDetailToDTO, mapUserToDTO } from '../lib/mappers';
 import { recordAuditLog } from '../lib/audit';
+import { resolveGeminiApiKey, saveEncryptedGeminiApiKey } from '../lib/aiSecret';
 
 export async function getAdminStats(_req: Request, res: Response, next: NextFunction) {
   try {
@@ -20,6 +21,7 @@ export async function getAdminStats(_req: Request, res: Response, next: NextFunc
       pendingUsers,
       totalCategories,
       settings,
+      aiKey,
     ] = await Promise.all([
       prisma.recipe.count(),
       prisma.recipe.count({ where: { status: 'published' } }),
@@ -39,6 +41,7 @@ export async function getAdminStats(_req: Request, res: Response, next: NextFunc
           },
         },
       }),
+      resolveGeminiApiKey(),
     ]);
 
     const map = new Map(settings.map((s) => [s.key, s.value]));
@@ -52,6 +55,8 @@ export async function getAdminStats(_req: Request, res: Response, next: NextFunc
       totalCategories,
       allowPublicRegistration: map.get('allow_public_registration') !== 'false',
       allowSearchIndexing: map.get('allow_search_indexing') !== 'false',
+      hasGeminiApiKey: Boolean(aiKey.apiKey),
+      geminiKeySource: aiKey.source,
       siteTitle: map.get('site_title') || 'recetario',
       siteSubtitle:
         map.get('site_subtitle') || 'Cocina casera hecha a mano y con robot de cocina',
@@ -63,7 +68,13 @@ export async function getAdminStats(_req: Request, res: Response, next: NextFunc
 
 export async function updateAdminSettings(req: Request, res: Response, next: NextFunction) {
   try {
-    const { allowPublicRegistration, allowSearchIndexing, siteTitle, siteSubtitle } = req.body;
+    const {
+      allowPublicRegistration,
+      allowSearchIndexing,
+      siteTitle,
+      siteSubtitle,
+      geminiApiKey,
+    } = req.body;
     const updates: Array<[string, string]> = [];
 
     if (allowPublicRegistration !== undefined) {
@@ -84,6 +95,17 @@ export async function updateAdminSettings(req: Request, res: Response, next: Nex
         where: { key },
         create: { key, value },
         update: { value, updated_at: new Date() },
+      });
+    }
+
+    if (geminiApiKey !== undefined) {
+      await saveEncryptedGeminiApiKey(geminiApiKey);
+      await recordAuditLog({
+        action: geminiApiKey ? 'ADMIN_GEMINI_KEY_SAVED' : 'ADMIN_GEMINI_KEY_CLEARED',
+        details: geminiApiKey
+          ? 'Clave GEMINI_API_KEY guardada cifrada (AES-256-GCM)'
+          : 'Clave GEMINI_API_KEY eliminada de BD',
+        req,
       });
     }
 

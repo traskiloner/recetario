@@ -104,6 +104,7 @@ export const adminSettingsSchema = z.object({
   allowSearchIndexing: z.boolean().optional(),
   siteTitle: z.string().trim().min(2).max(80).optional(),
   siteSubtitle: z.string().trim().max(160).optional(),
+  geminiApiKey: z.string().trim().max(250).optional().nullable(),
 });
 
 // ========================

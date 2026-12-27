@@ -16,6 +16,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   UserCheck,
   UserPlus,
@@ -55,6 +56,7 @@ export function AdminPage() {
   const [allowSearchIndexing, setAllowSearchIndexing] = useState(true);
   const [siteTitle, setSiteTitle] = useState('recetario');
   const [siteSubtitle, setSiteSubtitle] = useState('');
+  const [geminiApiKeyInput, setGeminiApiKeyInput] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Create user state
@@ -116,8 +118,10 @@ export function AdminPage() {
         allowSearchIndexing,
         siteTitle,
         siteSubtitle,
+        ...(geminiApiKeyInput.trim() ? { geminiApiKey: geminiApiKeyInput.trim() } : {}),
       });
       setStats(updated);
+      setGeminiApiKeyInput('');
       await refreshSystemStatus();
       notify('Configuración del recetario guardada');
     } catch (err: any) {
@@ -550,6 +554,74 @@ export function AdminPage() {
                   </span>
                 </div>
               </label>
+
+              {/* Free-Tier Google AI Studio (Gemini Flash) Video Analyzer Config */}
+              <div className="p-4 rounded-2xl bg-[var(--accent-sage-soft)]/50 border border-[var(--accent-sage)]/30 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--accent-sage)]">
+                    <Sparkles className="w-4 h-4" />
+                    IA para vídeos de Instagram y TikTok (Gemini Free Tier)
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                      stats.hasGeminiApiKey
+                        ? 'bg-[var(--accent-sage)] text-white'
+                        : 'bg-amber-500/20 text-[var(--accent-amber-text)]'
+                    }`}
+                  >
+                    {stats.geminiKeySource === 'env'
+                      ? 'Activa (variable Portainer)'
+                      : stats.geminiKeySource === 'db'
+                        ? 'Activa (guardada cifrada)'
+                        : 'Sin configurar'}
+                  </span>
+                </div>
+
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  Consigue una clave gratuita (sin tarjeta) en{' '}
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[var(--accent-sage)] underline"
+                  >
+                    Google AI Studio
+                  </a>{' '}
+                  y pégala aquí (se guarda cifrada con AES-256-GCM en PostgreSQL) o añádela como{' '}
+                  <code>GEMINI_API_KEY</code> en Portainer.
+                </p>
+
+                {stats.geminiKeySource !== 'env' && (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={geminiApiKeyInput}
+                      onChange={(e) => setGeminiApiKeyInput(e.target.value)}
+                      placeholder={
+                        stats.hasGeminiApiKey
+                          ? '•••••••••••••••••••••••• (pega otra para reemplazarla)'
+                          : 'Pega aquí tu clave AIzaSy...'
+                      }
+                      className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-xs"
+                    />
+                    {stats.geminiKeySource === 'db' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const updated = await api.updateAdminSettings({ geminiApiKey: null });
+                          setStats(updated);
+                          await refreshSystemStatus();
+                          notify('Clave Gemini eliminada');
+                        }}
+                        className="px-3 py-2 rounded-xl text-xs font-semibold border border-red-500/30 text-red-600 hover:bg-red-500/10 cursor-pointer shrink-0"
+                      >
+                        Quitar clave
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <button
                 type="submit"

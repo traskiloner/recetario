@@ -14,14 +14,17 @@ import {
   Loader2,
   Plus,
   Save,
+  Sparkles,
   Tag,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import {
   DIETARY_TAG_LABELS,
   DIETARY_TAG_OPTIONS,
   type CategoryDTO,
+  type ImportedRecipeDraftDTO,
   type RecipeDifficulty,
   type RecipeStatus,
 } from '@recetario/shared';
@@ -56,7 +59,7 @@ export function RecipeEditorPage() {
   const duplicateFromSlug = searchParams.get('from');
   const isEditing = Boolean(id);
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, systemStatus } = useAuth();
 
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
@@ -65,6 +68,7 @@ export function RecipeEditorPage() {
   const [uploadingStepIdx, setUploadingStepIdx] = useState<number | null>(null);
   const [importUrlInput, setImportUrlInput] = useState('');
   const [importingUrl, setImportingUrl] = useState(false);
+  const [importingVideo, setImportingVideo] = useState(false);
   const [importSuccess, setImportSuccess] = useState('');
   const [error, setError] = useState('');
 
@@ -174,6 +178,57 @@ export function RecipeEditorPage() {
     })();
   }, [id, isEditing, duplicateFromSlug]);
 
+  function applyImportedDraft(imported: ImportedRecipeDraftDTO) {
+    setTitle(imported.title);
+    if (imported.summary) setSummary(imported.summary);
+    if (imported.coverImageUrl) {
+      setCoverImageUrl(imported.coverImageUrl);
+      setThumbnailUrl(imported.thumbnailUrl || imported.coverImageUrl);
+    }
+    setServings(String(imported.servings || 4));
+    setServingsUnit(imported.servingsUnit || 'personas');
+    if (imported.prepMinutes) setPrepMinutes(String(imported.prepMinutes));
+    if (imported.cookMinutes) setCookMinutes(String(imported.cookMinutes));
+    if (imported.difficulty) setDifficulty(imported.difficulty);
+    if (imported.dietaryTags && imported.dietaryTags.length > 0) {
+      setDietaryTags(imported.dietaryTags);
+    }
+    if (imported.tips) setTips(imported.tips);
+    if (imported.sourceName) setSourceName(imported.sourceName);
+    if (imported.sourceUrl) setSourceUrl(imported.sourceUrl);
+
+    if (imported.ingredients.length > 0) {
+      setIngredients(
+        imported.ingredients.map((ing) => ({
+          key: makeKey(),
+          groupName: ing.groupName || '',
+          quantity:
+            ing.quantity !== null && ing.quantity !== undefined ? String(ing.quantity) : '',
+          unit: ing.unit || '',
+          name: ing.name,
+          notes: ing.notes || '',
+        }))
+      );
+    }
+
+    if (imported.steps.length > 0) {
+      const hasRobot = imported.steps.some((s) => s.robotTemp || s.robotSpeed);
+      if (hasRobot) setShowRobotFields(true);
+
+      setSteps(
+        imported.steps.map((st) => ({
+          key: makeKey(),
+          title: st.title || '',
+          instruction: st.instruction,
+          timerMinutes: st.timerMinutes ? String(st.timerMinutes) : '',
+          robotTemp: st.robotTemp || '',
+          robotSpeed: st.robotSpeed || '',
+          imageUrl: null,
+        }))
+      );
+    }
+  }
+
   async function handleImportFromUrl() {
     if (!importUrlInput.trim()) return;
     setError('');
@@ -181,51 +236,38 @@ export function RecipeEditorPage() {
     setImportingUrl(true);
     try {
       const imported = await api.importRecipeUrl(importUrlInput.trim());
-      setTitle(imported.title);
-      if (imported.summary) setSummary(imported.summary);
-      setServings(String(imported.servings || 4));
-      setServingsUnit(imported.servingsUnit || 'personas');
-      if (imported.prepMinutes) setPrepMinutes(String(imported.prepMinutes));
-      if (imported.cookMinutes) setCookMinutes(String(imported.cookMinutes));
-      if (imported.sourceName) setSourceName(imported.sourceName);
-      setSourceUrl(imported.sourceUrl);
-
-      if (imported.ingredients.length > 0) {
-        setIngredients(
-          imported.ingredients.map((ing) => ({
-            key: makeKey(),
-            groupName: ing.groupName || '',
-            quantity:
-              ing.quantity !== null && ing.quantity !== undefined ? String(ing.quantity) : '',
-            unit: ing.unit || '',
-            name: ing.name,
-            notes: ing.notes || '',
-          }))
-        );
-      }
-
-      if (imported.steps.length > 0) {
-        setSteps(
-          imported.steps.map((st) => ({
-            key: makeKey(),
-            title: st.title || '',
-            instruction: st.instruction,
-            timerMinutes: st.timerMinutes ? String(st.timerMinutes) : '',
-            robotTemp: st.robotTemp || '',
-            robotSpeed: st.robotSpeed || '',
-            imageUrl: null,
-          }))
-        );
-      }
-
+      applyImportedDraft(imported);
       setImportSuccess(
-        'Datos importados desde el enlace. Revisa las categorías y dale tu toque antes de publicar.'
+        imported.usedAi
+          ? '¡Vídeo analizado con Gemini IA! Se han extraído ingredientes, pasos, tiempos, trucos y foto de portada.'
+          : 'Datos importados desde la web. Revisa las categorías y dale tu toque antes de publicar.'
       );
       setImportUrlInput('');
     } catch (err: any) {
       setError(err.message || 'No se pudo importar la receta desde esa URL');
     } finally {
       setImportingUrl(false);
+    }
+  }
+
+  async function handleImportFromVideoFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setImportSuccess('');
+    setImportingVideo(true);
+    try {
+      const imported = await api.importRecipeVideo(file, importUrlInput.trim() || undefined);
+      applyImportedDraft(imported);
+      setImportSuccess(
+        '¡Vídeo analizado con Gemini IA! Se han extraído ingredientes, pasos, tiempos, trucos y foto de portada.'
+      );
+      setImportUrlInput('');
+    } catch (err: any) {
+      setError(err.message || 'No se pudo analizar el archivo de vídeo');
+    } finally {
+      setImportingVideo(false);
+      e.target.value = '';
     }
   }
 
@@ -456,38 +498,82 @@ export function RecipeEditorPage() {
             : 'Publicar nueva receta'}
       </h1>
 
-      {/* Quick URL Importer */}
+      {/* Quick URL & Social Video AI Importer */}
       {!isEditing && (
-        <div className="mb-7 p-4 sm:p-5 rounded-3xl bg-[var(--accent-sage-soft)]/60 border border-[var(--accent-sage)]/25">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-sage)] mb-2">
-            <DownloadCloud className="w-4 h-4" />
-            Importador rápido desde web de cocina (cita la fuente automáticamente)
+        <div className="mb-7 p-4 sm:p-5 rounded-3xl bg-[var(--accent-sage-soft)]/60 border border-[var(--accent-sage)]/25 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-sage)]">
+              <Sparkles className="w-4 h-4" />
+              Importar receta desde Web, Instagram, TikTok o vídeo del móvil
+            </div>
+            {!systemStatus?.aiVideoEnabled && user?.role === 'admin' && (
+              <Link
+                to="/admin"
+                className="text-[11px] font-semibold text-[var(--accent-terracotta)] hover:underline"
+              >
+                Configurar clave gratuita Gemini IA →
+              </Link>
+            )}
           </div>
+
           <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="url"
               value={importUrlInput}
               onChange={(e) => setImportUrlInput(e.target.value)}
-              placeholder="Pega aquí el enlace (https://...) de una receta que hayas visto en internet"
+              disabled={importingUrl || importingVideo}
+              placeholder="Pega enlace de Web, Reel de Instagram, TikTok o YouTube Short..."
               className="flex-1 px-4 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-sm"
             />
-            <button
-              type="button"
-              disabled={importingUrl || !importUrlInput.trim()}
-              onClick={handleImportFromUrl}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-[var(--accent-sage)] text-white hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0"
-            >
-              {importingUrl ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <DownloadCloud className="w-4 h-4" />
-              )}
-              <span>Importar datos</span>
-            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={importingUrl || importingVideo || !importUrlInput.trim()}
+                onClick={handleImportFromUrl}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-[var(--accent-sage)] text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                {importingUrl ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <DownloadCloud className="w-4 h-4" />
+                )}
+                <span>Analizar URL</span>
+              </button>
+
+              <label
+                className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold border border-[var(--border-warm)] bg-[var(--bg-surface)] hover:border-[var(--accent-terracotta)] text-[var(--text-primary)] transition cursor-pointer ${
+                  importingUrl || importingVideo ? 'opacity-50 pointer-events-none' : ''
+                }`}
+                title="Si Instagram bloquea un enlace, sube el vídeo descargado (.mp4 / .mov hasta 60 MB)"
+              >
+                {importingVideo ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-terracotta)]" />
+                ) : (
+                  <Video className="w-4 h-4 text-[var(--accent-terracotta)]" />
+                )}
+                <span>Subir vídeo</span>
+                <input
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm,video/*"
+                  disabled={importingUrl || importingVideo}
+                  onChange={handleImportFromVideoFile}
+                  className="hidden"
+                />
+              </label>
+            </div>
           </div>
+
+          {(importingUrl || importingVideo) && (
+            <p className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-sage)]" />
+              Analizando audio, texto e imagen con IA (puede tardar entre 10 y 25 segundos)...
+            </p>
+          )}
+
           {importSuccess && (
-            <p className="text-xs font-semibold text-[var(--accent-sage)] mt-2 flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5" />
+            <p className="text-xs font-semibold text-[var(--accent-sage)] flex items-center gap-1.5">
+              <Check className="w-3.5 h-3.5 shrink-0" />
               {importSuccess}
             </p>
           )}

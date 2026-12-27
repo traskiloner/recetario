@@ -48,6 +48,8 @@ import {
   listRecipes,
   getRecipeBySlugOrId,
   importRecipeUrlHandler,
+  importRecipeVideoHandler,
+  videoUploadMiddleware,
   createRecipe,
   updateRecipe,
   deleteRecipe,
@@ -140,6 +142,17 @@ export function createApp() {
     message: { error: 'Demasiadas imágenes subidas seguidas. Espera unos minutos.' },
   });
 
+  const aiVideoLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: config.nodeEnv === 'test' ? 1000 : 15,
+    keyGenerator: (req) => `${req.user?.id || getClientIp(req)}`,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      error: 'Has alcanzado el límite horario de análisis de vídeos con IA (15/hora). Inténtalo más tarde.',
+    },
+  });
+
   // System & Setup
   app.get('/api/system/status', getSystemStatus);
   app.post(
@@ -163,9 +176,16 @@ export function createApp() {
   app.post(
     '/api/recipes/import-url',
     authMiddleware,
-    uploadLimiter,
+    aiVideoLimiter,
     validateBody(importRecipeUrlSchema),
     importRecipeUrlHandler
+  );
+  app.post(
+    '/api/recipes/import-video',
+    authMiddleware,
+    aiVideoLimiter,
+    videoUploadMiddleware.single('video'),
+    importRecipeVideoHandler
   );
   app.get('/api/recipes/:slugOrId', optionalAuthMiddleware, getRecipeBySlugOrId);
   app.post('/api/recipes', authMiddleware, validateBody(recipeInputSchema), createRecipe);
@@ -246,7 +266,12 @@ export function createApp() {
 
       if (err instanceof multer.MulterError) {
         if (err.code === 'LIMIT_FILE_SIZE') {
-          return res.status(400).json({ error: 'La imagen supera el límite máximo de 12 MB' });
+          const isVideo = _req.path.includes('import-video');
+          return res.status(400).json({
+            error: isVideo
+              ? 'El vídeo supera el límite máximo de 60 MB'
+              : 'La imagen supera el límite máximo de 12 MB',
+          });
         }
         return res.status(400).json({ error: err.message });
       }

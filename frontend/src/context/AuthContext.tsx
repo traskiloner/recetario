@@ -28,6 +28,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         needsAdminSetup: false,
         allowPublicRegistration: true,
         allowSearchIndexing: true,
+        aiVideoEnabled: false,
         siteTitle: 'recetario',
         siteSubtitle: 'Cocina casera hecha a mano y con robot de cocina',
       });

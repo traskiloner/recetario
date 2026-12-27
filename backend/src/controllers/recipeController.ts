@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import multer from 'multer';
 import { slugify } from '@recetario/shared';
 import prisma, { pool } from '../db';
 import { HttpError } from '../lib/http';
@@ -6,6 +7,36 @@ import { mapRecipeDetailToDTO, mapRecipeSummaryToDTO } from '../lib/mappers';
 import { collectRecipeUploadUrls, cleanupOrphanUploadUrls } from '../lib/uploadsCleanup';
 import { recordAuditLog } from '../lib/audit';
 import { importRecipeFromExternalUrl } from '../lib/recipeImporter';
+import {
+  isSocialVideoUrl,
+  importRecipeFromSocialVideoUrl,
+  importRecipeFromUploadedVideoBuffer,
+} from '../lib/videoRecipeAnalyzer';
+
+const ALLOWED_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'video/x-m4v',
+  'video/mpeg',
+  'video/3gpp',
+]);
+
+export const videoUploadMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 60 * 1024 * 1024, // 60 MB max video file
+  },
+  fileFilter: (_req, file, cb) => {
+    const mime = file.mimetype.toLowerCase();
+    if (!ALLOWED_VIDEO_MIMES.has(mime) && !mime.startsWith('video/')) {
+      return cb(
+        new HttpError(400, 'Formato de vídeo no soportado. Usa MP4, MOV o WebM') as any
+      );
+    }
+    cb(null, true);
+  },
+});
 
 async function generateUniqueRecipeSlug(title: string, excludeId?: number): Promise<string> {
   const base = slugify(title) || `receta-${Date.now()}`;
@@ -214,7 +245,49 @@ export async function getRecipeBySlugOrId(req: Request, res: Response, next: Nex
 export async function importRecipeUrlHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const { url } = req.body;
+    if (isSocialVideoUrl(url)) {
+      const importedVideo = await importRecipeFromSocialVideoUrl(url);
+      await recordAuditLog({
+        action: 'RECIPE_VIDEO_URL_ANALYZED',
+        target: importedVideo.title,
+        details: url,
+        req,
+      });
+      res.json(importedVideo);
+      return;
+    }
+
     const imported = await importRecipeFromExternalUrl(url);
+    res.json(imported);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function importRecipeVideoHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    if (!req.file || !req.file.buffer) {
+      throw new HttpError(400, 'Selecciona un archivo de vídeo para analizar');
+    }
+
+    const sourceUrl = typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl : null;
+    const captionHint = typeof req.body?.captionHint === 'string' ? req.body.captionHint : null;
+
+    const imported = await importRecipeFromUploadedVideoBuffer({
+      buffer: req.file.buffer,
+      originalName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      sourceUrl,
+      captionHint,
+    });
+
+    await recordAuditLog({
+      action: 'RECIPE_VIDEO_FILE_ANALYZED',
+      target: imported.title,
+      details: req.file.originalname,
+      req,
+    });
+
     res.json(imported);
   } catch (err) {
     next(err);

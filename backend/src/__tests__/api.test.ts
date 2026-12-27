@@ -60,6 +60,8 @@ vi.mock('../db', () => ({
 import { createApp } from '../app';
 import { issueTokensForUser } from '../controllers/authController';
 import { parseIngredientLine, parseIsoDurationToMinutes } from '../lib/recipeImporter';
+import { isSocialVideoUrl } from '../lib/videoRecipeAnalyzer';
+import { decryptSecretValue, encryptSecretValue } from '../lib/aiSecret';
 
 describe('Recetario Backend API & Security v2', () => {
   const app = createApp();
@@ -82,12 +84,14 @@ describe('Recetario Backend API & Security v2', () => {
       { key: 'allow_search_indexing', value: 'true' },
       { key: 'site_title', value: 'recetario' },
     ]);
+    mockPrisma.appSetting.findUnique.mockResolvedValueOnce(null);
 
     const res = await request(app).get('/api/system/status');
     expect(res.status).toBe(200);
     expect(res.body.needsAdminSetup).toBe(true);
     expect(res.body.allowPublicRegistration).toBe(true);
     expect(res.body.allowSearchIndexing).toBe(true);
+    expect(res.body.aiVideoEnabled).toBe(false);
   });
 
   it('GET /api/recipes lists published recipes with dietaryTags for public visitors', async () => {
@@ -399,6 +403,19 @@ describe('Recetario Backend API & Security v2', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('application/zip');
     expect((res.body as Buffer).subarray(0, 2).toString('ascii')).toBe('PK');
+  });
+
+  it('isSocialVideoUrl and AES-256-GCM Gemini secret storage validate and encrypt cleanly', () => {
+    expect(isSocialVideoUrl('https://www.instagram.com/reel/C9xyz/')).toBe(true);
+    expect(isSocialVideoUrl('https://vm.tiktok.com/ZMxyz/')).toBe(true);
+    expect(isSocialVideoUrl('https://www.youtube.com/shorts/abc123')).toBe(true);
+    expect(isSocialVideoUrl('https://evil-instagram.com/reel/123')).toBe(false);
+    expect(isSocialVideoUrl('https://directoalpaladar.com/receta')).toBe(false);
+
+    const cipher = encryptSecretValue('AIzaSyDummyFreeTierKey12345');
+    expect(cipher).not.toContain('AIzaSy');
+    expect(decryptSecretValue(cipher)).toBe('AIzaSyDummyFreeTierKey12345');
+    expect(decryptSecretValue('tampered.payload.value')).toBeNull();
   });
 
   it('sharp converts uploaded raster buffer to WebP cleanly', async () => {

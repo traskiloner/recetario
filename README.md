@@ -7,7 +7,9 @@ Recetario gastronómico online diseñado para funcionar con máxima fluidez y se
 ## 1. Características Principales
 
 - **Catálogo Público Rápido y Buscador sin Tildes (`unaccent`)**: Exploración sin login, buscador en español insensible a tildes (*"calabacin"* encuentra *"Calabacín"*) y filtros combinables por **Método** (*Hecho a mano*, *Robot de cocina*, *Horno*, *Freidora de aire*, *Olla exprés*), **Tipo de plato**, **Tiempo máximo** (*≤ 15 min*, *≤ 30 min*...) y **Etiquetas rápidas** (*Tupper*, *Congelable*, *Sin gluten*, *Vegetariano*...).
-- **Importador Automático desde URL**: Pega el enlace de cualquier web de cocina (`schema.org/Recipe`) en el editor para rellenar título, tiempos, comensales, ingredientes, pasos y citar automáticamente la **Fuente**.
+- **Importador Automático desde Web, Instagram Reels, TikTok o Vídeo**:
+  - **Webs de cocina**: Extrae instantáneamente metadatos `schema.org/Recipe`.
+  - **Vídeos sociales (Instagram, TikTok, YouTube Shorts) o archivo de vídeo del móvil**: Utiliza `yt-dlp` + `ffmpeg` + **Gemini Flash (capa gratuita de Google AI Studio)** para ver los rótulos en pantalla, escuchar la voz del vídeo, leer la descripción, extraer un fotograma WebP de portada y rellenar ingredientes, pasos, tiempos, trucos y fuente automáticamente.
 - **Calculadora Interactiva de Raciones y Lista de la Compra (WhatsApp)**: Ajusta comensales recalculando fracciones y cantidades en tiempo real, agrupa ingredientes de varias recetas en la **Lista de la compra** y envíala por WhatsApp en un toque.
 - **Modo Cocina Manos Libres + Temporizador + Fotos por Paso**: Bloqueo de apagado de pantalla (`WakeLock`), letra ampliada, checklist táctil, parámetros de robot de cocina (`120 °C`, `Vel. cuchara`), fotos opcionales en cada paso, sección destacada de **Trucos** y **Recetas relacionadas** + botón **Versionar receta**.
 - **PWA Offline + Libro PDF Completo**: Service Worker para consultar sin conexión las recetas visitadas recientemente y ruta `/libro` para imprimir o guardar en PDF todo el recetario maquetado con portada e índice.

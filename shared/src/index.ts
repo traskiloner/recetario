@@ -87,6 +87,7 @@ export interface SystemStatusDTO {
   needsAdminSetup: boolean;
   allowPublicRegistration: boolean;
   allowSearchIndexing: boolean;
+  aiVideoEnabled: boolean;
   siteTitle: string;
   siteSubtitle: string;
 }
@@ -164,12 +165,18 @@ export interface RecipeDetailDTO extends RecipeSummaryDTO {
 export interface ImportedRecipeDraftDTO {
   title: string;
   summary: string | null;
+  coverImageUrl?: string | null;
+  thumbnailUrl?: string | null;
   servings: number;
   servingsUnit: string;
   prepMinutes: number | null;
   cookMinutes: number | null;
+  difficulty?: RecipeDifficulty;
+  dietaryTags?: string[];
+  tips?: string | null;
   sourceName: string | null;
-  sourceUrl: string;
+  sourceUrl: string | null;
+  usedAi?: boolean;
   ingredients: RecipeIngredientInput[];
   steps: RecipeStepInput[];
 }
@@ -202,6 +209,8 @@ export interface AdminStatsDTO {
   totalCategories: number;
   allowPublicRegistration: boolean;
   allowSearchIndexing: boolean;
+  hasGeminiApiKey: boolean;
+  geminiKeySource: 'env' | 'db' | 'none';
   siteTitle: string;
   siteSubtitle: string;
 }

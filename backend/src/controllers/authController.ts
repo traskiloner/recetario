@@ -7,6 +7,7 @@ import { config, secrets } from '../config';
 import { HttpError } from '../lib/http';
 import { mapUserToDTO } from '../lib/mappers';
 import { recordAuditLog } from '../lib/audit';
+import { resolveGeminiApiKey } from '../lib/aiSecret';
 import { seedShowcaseRecipes, ensureDefaultCategories } from '../db/seed';
 
 export const REFRESH_COOKIE_NAME = 'recetario_rt';
@@ -78,7 +79,7 @@ export async function issueTokensForUser(user: {
 
 export async function getSystemStatus(_req: Request, res: Response, next: NextFunction) {
   try {
-    const [adminCount, settings] = await Promise.all([
+    const [adminCount, settings, aiKey] = await Promise.all([
       prisma.user.count({ where: { role: 'admin' } }),
       prisma.appSetting.findMany({
         where: {
@@ -92,6 +93,7 @@ export async function getSystemStatus(_req: Request, res: Response, next: NextFu
           },
         },
       }),
+      resolveGeminiApiKey(),
     ]);
 
     const map = new Map(settings.map((s) => [s.key, s.value]));
@@ -100,6 +102,7 @@ export async function getSystemStatus(_req: Request, res: Response, next: NextFu
       needsAdminSetup: adminCount === 0,
       allowPublicRegistration: map.get('allow_public_registration') !== 'false',
       allowSearchIndexing: map.get('allow_search_indexing') !== 'false',
+      aiVideoEnabled: Boolean(aiKey.apiKey),
       siteTitle: map.get('site_title') || 'recetario',
       siteSubtitle:
         map.get('site_subtitle') || 'Cocina casera hecha a mano y con robot de cocina',

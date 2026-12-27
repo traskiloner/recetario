@@ -1,7 +1,9 @@
 FROM node:22-alpine
 
-# su-exec drops root privileges to 'node' after fixing volume permissions
-RUN apk add --no-cache su-exec
+# su-exec for privilege drop, ffmpeg for 360p video compression & frame cover extraction,
+# and latest upstream yt-dlp for TikTok / Instagram Reels / YouTube Shorts
+RUN apk add --no-cache su-exec ffmpeg python3 py3-pip && \
+    pip3 install --no-cache-dir --break-system-packages -U yt-dlp
 
 WORKDIR /app
 
