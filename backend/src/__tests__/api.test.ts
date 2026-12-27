@@ -69,6 +69,7 @@ describe('Recetario Backend API & Security v2', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPrisma.auditLog.create.mockResolvedValue({ id: 1 });
+    mockPrisma.appSetting.findUnique.mockResolvedValue(null);
   });
 
   it('GET /health returns ok status for Docker/Portainer healthchecks', async () => {

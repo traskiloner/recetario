@@ -57,6 +57,7 @@ export function AdminPage() {
   const [siteTitle, setSiteTitle] = useState('recetario');
   const [siteSubtitle, setSiteSubtitle] = useState('');
   const [geminiApiKeyInput, setGeminiApiKeyInput] = useState('');
+  const [geminiModelInput, setGeminiModelInput] = useState('gemini-3.5-flash-lite');
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Create user state
@@ -89,6 +90,7 @@ export function AdminPage() {
       setAllowSearchIndexing(st.allowSearchIndexing);
       setSiteTitle(st.siteTitle);
       setSiteSubtitle(st.siteSubtitle);
+      setGeminiModelInput(st.geminiModel || 'gemini-3.5-flash-lite');
       setUsers(us);
       setCategories(cats);
       setAuditLogs(logs);
@@ -118,6 +120,7 @@ export function AdminPage() {
         allowSearchIndexing,
         siteTitle,
         siteSubtitle,
+        geminiModel: geminiModelInput.trim() || 'gemini-3.5-flash-lite',
         ...(geminiApiKeyInput.trim() ? { geminiApiKey: geminiApiKeyInput.trim() } : {}),
       });
       setStats(updated);
@@ -621,6 +624,19 @@ export function AdminPage() {
                     )}
                   </div>
                 )}
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
+                    Modelo de Gemini a utilizar
+                  </label>
+                  <input
+                    type="text"
+                    value={geminiModelInput}
+                    onChange={(e) => setGeminiModelInput(e.target.value)}
+                    placeholder="gemini-3.5-flash-lite"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-warm)] text-xs font-mono"
+                  />
+                </div>
               </div>
 
               <button

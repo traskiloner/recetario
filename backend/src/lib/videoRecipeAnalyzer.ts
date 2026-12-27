@@ -14,7 +14,7 @@ import {
 import { config } from '../config';
 import { logger } from '../logger';
 import { HttpError } from './http';
-import { resolveGeminiApiKey } from './aiSecret';
+import { DEFAULT_GEMINI_MODEL, resolveGeminiConfig } from './aiSecret';
 
 const execFileAsync = promisify(execFile);
 
@@ -254,6 +254,7 @@ async function compressVideoAndExtractCover(
 
 async function analyzeWithGeminiModel(params: {
   apiKey: string;
+  preferredModel: string;
   videoPath: string;
   mimeType: string;
   captionText?: string;
@@ -275,17 +276,20 @@ async function analyzeWithGeminiModel(params: {
       throw new HttpError(502, 'No se pudo subir el vídeo temporal a Gemini Files API');
     }
 
-    // Wait until Gemini finishes indexing the video stream
+    // Wait until Gemini finishes indexing the video stream (up to ~75s)
     let currentFile = await ai.files.get({ name: uploadedFile.name });
     let attempts = 0;
-    while (String(currentFile.state) === 'PROCESSING' && attempts < 20) {
+    while (String(currentFile.state) === 'PROCESSING' && attempts < 34) {
       await new Promise((r) => setTimeout(r, 2200));
       currentFile = await ai.files.get({ name: uploadedFile.name });
       attempts++;
     }
 
-    if (String(currentFile.state) === 'FAILED' || !currentFile.uri) {
-      throw new HttpError(422, 'Gemini no pudo procesar el formato de este vídeo');
+    if (String(currentFile.state) !== 'ACTIVE' || !currentFile.uri) {
+      throw new HttpError(
+        422,
+        `Gemini no pudo activar el vídeo a tiempo (estado: ${String(currentFile.state)})`
+      );
     }
 
     const prompt = [
@@ -301,29 +305,22 @@ async function analyzeWithGeminiModel(params: {
       '5. Extrae cualquier consejo o secreto que comenten en `tips` usando viñetas "• ".',
     ].join('\n');
 
-    const primaryModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-    let responseText = '';
+    // Try preferred model first, then automatic fallback chain if 404 (deprecated/renamed) or 429 (quota)
+    const candidateModels = Array.from(
+      new Set([
+        params.preferredModel || DEFAULT_GEMINI_MODEL,
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
+      ])
+    );
 
-    try {
-      const response = await ai.models.generateContent({
-        model: primaryModel,
-        contents: [
-          createPartFromUri(currentFile.uri, currentFile.mimeType || params.mimeType),
-          prompt,
-        ],
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: RECIPE_RESPONSE_SCHEMA,
-          temperature: 0.2,
-        },
-      });
-      responseText = response.text || '';
-    } catch (primaryErr: any) {
-      // Fallback to gemini-2.5-flash-lite if primary free-tier quota is temporarily exhausted
-      if (String(primaryErr?.status || primaryErr?.message || '').includes('429')) {
-        logger.warn('Primary Gemini model rate-limited; falling back to gemini-2.5-flash-lite');
-        const fallbackResp = await ai.models.generateContent({
-          model: 'gemini-2.5-flash-lite',
+    let responseText = '';
+    let lastModelErr: any = null;
+
+    for (const candidateModel of candidateModels) {
+      try {
+        const response = await ai.models.generateContent({
+          model: candidateModel,
           contents: [
             createPartFromUri(currentFile.uri, currentFile.mimeType || params.mimeType),
             prompt,
@@ -334,10 +331,25 @@ async function analyzeWithGeminiModel(params: {
             temperature: 0.2,
           },
         });
-        responseText = fallbackResp.text || '';
-      } else {
-        throw primaryErr;
+        responseText = response.text || '';
+        lastModelErr = null;
+        break;
+      } catch (modelErr: any) {
+        lastModelErr = modelErr;
+        const errStr = String(modelErr?.status || '') + ' ' + String(modelErr?.message || '');
+        if (errStr.includes('404') || errStr.includes('NOT_FOUND') || errStr.includes('429')) {
+          logger.warn(
+            { model: candidateModel, reason: errStr.slice(0, 200) },
+            'Gemini model unavailable or rate-limited; trying next candidate model'
+          );
+          continue;
+        }
+        throw modelErr;
       }
+    }
+
+    if (lastModelErr) {
+      throw lastModelErr;
     }
 
     if (!responseText) {
@@ -439,21 +451,34 @@ async function analyzeWithGeminiModel(params: {
     };
   } catch (err: any) {
     if (err instanceof HttpError) throw err;
-    const msg = String(err?.message || '');
-    if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+    const rawMsg = String(err?.message || '');
+    let cleanApiReason = rawMsg;
+    try {
+      const parsedErr = JSON.parse(rawMsg);
+      if (parsedErr?.error?.message) {
+        cleanApiReason = String(parsedErr.error.message);
+      }
+    } catch {
+      // keep rawMsg
+    }
+
+    if (rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('API key not valid')) {
       throw new HttpError(
         400,
         'La clave GEMINI_API_KEY configurada no es válida. Revísala en Administración o Portainer.'
       );
     }
-    if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+    if (rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED')) {
       throw new HttpError(
         429,
-        'Se ha alcanzado temporalmente el límite gratuito de Gemini API. Espera un minuto e inténtalo de nuevo.'
+        `Límite gratuito de Gemini alcanzado temporalmente: ${cleanApiReason.slice(0, 180)}`
       );
     }
     logger.error({ err }, 'Gemini video analysis error');
-    throw new HttpError(502, 'Error al analizar el vídeo con Gemini IA');
+    throw new HttpError(
+      502,
+      `Error de Gemini IA: ${cleanApiReason.slice(0, 220) || 'No se pudo completar el análisis'}`
+    );
   } finally {
     if (uploadedFile?.name) {
       await ai.files.delete({ name: uploadedFile.name }).catch(() => undefined);
@@ -471,7 +496,7 @@ export async function importRecipeFromSocialVideoUrl(
     throw new HttpError(400, 'URL de vídeo social no soportada');
   }
 
-  const { apiKey } = await resolveGeminiApiKey();
+  const { apiKey, model } = await resolveGeminiConfig();
   if (!apiKey) {
     throw new HttpError(
       400,
@@ -561,6 +586,7 @@ export async function importRecipeFromSocialVideoUrl(
 
     return await analyzeWithGeminiModel({
       apiKey,
+      preferredModel: model,
       videoPath: optimizedVideoPath,
       mimeType,
       captionText,
@@ -584,7 +610,7 @@ export async function importRecipeFromUploadedVideoBuffer(params: {
   sourceUrl?: string | null;
   captionHint?: string | null;
 }): Promise<ImportedRecipeDraftDTO> {
-  const { apiKey } = await resolveGeminiApiKey();
+  const { apiKey, model } = await resolveGeminiConfig();
   if (!apiKey) {
     throw new HttpError(
       400,
@@ -612,6 +638,7 @@ export async function importRecipeFromUploadedVideoBuffer(params: {
 
     return await analyzeWithGeminiModel({
       apiKey,
+      preferredModel: model,
       videoPath: optimizedVideoPath,
       mimeType: optimizedVideoPath === rawVideoPath ? params.mimeType || 'video/mp4' : mimeType,
       captionText: params.captionHint || undefined,

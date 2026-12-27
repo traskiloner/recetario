@@ -262,6 +262,7 @@ export const api = {
     siteTitle?: string;
     siteSubtitle?: string;
     geminiApiKey?: string | null;
+    geminiModel?: string;
   }) =>
     apiFetch<AdminStatsDTO>('/api/admin/settings', {
       method: 'PUT',

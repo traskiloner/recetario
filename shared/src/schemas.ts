@@ -105,6 +105,7 @@ export const adminSettingsSchema = z.object({
   siteTitle: z.string().trim().min(2).max(80).optional(),
   siteSubtitle: z.string().trim().max(160).optional(),
   geminiApiKey: z.string().trim().max(250).optional().nullable(),
+  geminiModel: z.string().trim().min(3).max(80).optional(),
 });
 
 // ========================

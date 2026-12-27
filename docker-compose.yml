@@ -72,6 +72,7 @@ services:
       - DB_NAME=${DB_NAME:-recetario}
       - JWT_SECRET=${JWT_SECRET:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
       - SITE_URL=${SITE_URL:-https://recetario.traskiloner.com}
       - CORS_ORIGINS=${CORS_ORIGINS:-https://recetario.traskiloner.com,http://localhost:4081,http://localhost:5173}
       - DATABASE_URL=postgresql://${DB_USER:-postgres}:${DB_PASSWORD:-postgres_pass}@db:5432/${DB_NAME:-recetario}?schema=public

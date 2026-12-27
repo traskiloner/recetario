@@ -259,7 +259,13 @@ export async function importRecipeUrlHandler(req: Request, res: Response, next: 
 
     const imported = await importRecipeFromExternalUrl(url);
     res.json(imported);
-  } catch (err) {
+  } catch (err: any) {
+    await recordAuditLog({
+      action: 'RECIPE_IMPORT_FAILED',
+      target: String(req.body?.url || '').slice(0, 140),
+      details: String(err?.message || 'Error desconocido').slice(0, 300),
+      req,
+    });
     next(err);
   }
 }
@@ -289,7 +295,13 @@ export async function importRecipeVideoHandler(req: Request, res: Response, next
     });
 
     res.json(imported);
-  } catch (err) {
+  } catch (err: any) {
+    await recordAuditLog({
+      action: 'RECIPE_VIDEO_IMPORT_FAILED',
+      target: req.file?.originalname || 'video',
+      details: String(err?.message || 'Error desconocido').slice(0, 300),
+      req,
+    });
     next(err);
   }
 }

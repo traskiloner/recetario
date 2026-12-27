@@ -9,7 +9,7 @@ import { config } from '../config';
 import { HttpError } from '../lib/http';
 import { mapAuditLogToDTO, mapRecipeDetailToDTO, mapUserToDTO } from '../lib/mappers';
 import { recordAuditLog } from '../lib/audit';
-import { resolveGeminiApiKey, saveEncryptedGeminiApiKey } from '../lib/aiSecret';
+import { resolveGeminiConfig, saveEncryptedGeminiApiKey } from '../lib/aiSecret';
 
 export async function getAdminStats(_req: Request, res: Response, next: NextFunction) {
   try {
@@ -41,7 +41,7 @@ export async function getAdminStats(_req: Request, res: Response, next: NextFunc
           },
         },
       }),
-      resolveGeminiApiKey(),
+      resolveGeminiConfig(),
     ]);
 
     const map = new Map(settings.map((s) => [s.key, s.value]));
@@ -57,6 +57,7 @@ export async function getAdminStats(_req: Request, res: Response, next: NextFunc
       allowSearchIndexing: map.get('allow_search_indexing') !== 'false',
       hasGeminiApiKey: Boolean(aiKey.apiKey),
       geminiKeySource: aiKey.source,
+      geminiModel: aiKey.model,
       siteTitle: map.get('site_title') || 'recetario',
       siteSubtitle:
         map.get('site_subtitle') || 'Cocina casera hecha a mano y con robot de cocina',
@@ -74,6 +75,7 @@ export async function updateAdminSettings(req: Request, res: Response, next: Nex
       siteTitle,
       siteSubtitle,
       geminiApiKey,
+      geminiModel,
     } = req.body;
     const updates: Array<[string, string]> = [];
 
@@ -88,6 +90,9 @@ export async function updateAdminSettings(req: Request, res: Response, next: Nex
     }
     if (siteSubtitle !== undefined) {
       updates.push(['site_subtitle', siteSubtitle]);
+    }
+    if (geminiModel !== undefined && geminiModel.trim()) {
+      updates.push(['gemini_model', geminiModel.trim()]);
     }
 
     for (const [key, value] of updates) {

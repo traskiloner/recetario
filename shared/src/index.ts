@@ -211,6 +211,7 @@ export interface AdminStatsDTO {
   allowSearchIndexing: boolean;
   hasGeminiApiKey: boolean;
   geminiKeySource: 'env' | 'db' | 'none';
+  geminiModel: string;
   siteTitle: string;
   siteSubtitle: string;
 }

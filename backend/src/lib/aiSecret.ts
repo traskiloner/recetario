@@ -38,24 +38,39 @@ export function decryptSecretValue(payload: string): string | null {
   }
 }
 
-export async function resolveGeminiApiKey(): Promise<{
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+export async function resolveGeminiConfig(): Promise<{
   apiKey: string | null;
   source: 'env' | 'db' | 'none';
+  model: string;
 }> {
+  const envModel = process.env.GEMINI_MODEL?.trim();
+  const dbModelSetting = await prisma.appSetting.findUnique({ where: { key: 'gemini_model' } });
+  const model = envModel || dbModelSetting?.value?.trim() || DEFAULT_GEMINI_MODEL;
+
   const envKey = process.env.GEMINI_API_KEY?.trim();
   if (envKey) {
-    return { apiKey: envKey, source: 'env' };
+    return { apiKey: envKey, source: 'env', model };
   }
 
   const record = await prisma.appSetting.findUnique({ where: { key: DB_KEY_NAME } });
   if (record?.value) {
     const decrypted = decryptSecretValue(record.value);
     if (decrypted) {
-      return { apiKey: decrypted, source: 'db' };
+      return { apiKey: decrypted, source: 'db', model };
     }
   }
 
-  return { apiKey: null, source: 'none' };
+  return { apiKey: null, source: 'none', model };
+}
+
+export async function resolveGeminiApiKey(): Promise<{
+  apiKey: string | null;
+  source: 'env' | 'db' | 'none';
+}> {
+  const cfg = await resolveGeminiConfig();
+  return { apiKey: cfg.apiKey, source: cfg.source };
 }
 
 export async function saveEncryptedGeminiApiKey(rawKey: string | null): Promise<void> {
